@@ -1,10 +1,10 @@
 diff --git a/agent/learning_graph.py b/agent/learning_graph.py
-index b655e3e948..21d9678a55 100644
+index c653107301e3be258a8e3357ae6b4c51f3bb1396..5f3def59ee210e3a62d173a42ada5463ba7cefa5 100644
 --- a/agent/learning_graph.py
 +++ b/agent/learning_graph.py
-@@ -98,6 +98,10 @@ def _to_int_ts(value: Any) -> Optional[int]:
+@@ -67,6 +67,10 @@ def _to_int_ts(value: Any) -> Optional[int]:
      try:
-         if value is None:
+         if value is None or not (s := str(value).strip()):
              return None
 +        if isinstance(value, datetime):
 +            if value.tzinfo is None:
@@ -12,8 +12,8 @@ index b655e3e948..21d9678a55 100644
 +            return int(value.timestamp())
          if isinstance(value, (int, float)):
              return int(value)
-         s = str(value).strip()
-@@ -190,6 +194,27 @@ def density_stats(nodes: dict[str, SkillNode], edges: list[tuple[str, str]]) ->
+         try:
+@@ -126,6 +130,27 @@ def density_stats(nodes: dict[str, SkillNode], edges: list[tuple[str, str]]) ->
      }
  
  
@@ -39,9 +39,9 @@ index b655e3e948..21d9678a55 100644
 +
 +
  def _memory_cards() -> list[dict[str, Any]]:
-     """Freeform memory as readable cards.
- 
-@@ -220,6 +245,75 @@ def _memory_cards() -> list[dict[str, Any]]:
+     """``MEMORY.md`` / ``USER.md`` prose split on bare ``§`` separators; every
+     non-empty chunk becomes one card (MEMORY.md cards first, then USER.md)."""
+@@ -147,6 +172,75 @@ def _memory_cards() -> list[dict[str, Any]]:
      return cards
  
  
@@ -117,45 +117,43 @@ index b655e3e948..21d9678a55 100644
  def _tokenize(text: str) -> set[str]:
      return {t for t in re.split(r"[^a-z0-9]+", text.lower()) if len(t) >= 3}
  
-@@ -257,7 +351,9 @@ def build_learning_graph() -> dict[str, Any]:
-     Focus on what is profile-learned and actionable:
-     - skills that are NOT base-installed and show real learning signal
-       (agent-created or used),
--    - memory chunks as first-class graph nodes connected to those learned skills.
-+    - memory chunks as first-class graph nodes connected to those learned skills:
-+      built-in ``MEMORY.md``/``USER.md`` cards first, then durable entries from
-+      the active external memory provider (``journey_cards()``), when any.
-     """
-     all_skills = build_skill_nodes(_skill_roots())
-     learned_skills = {
-@@ -266,7 +362,7 @@ def build_learning_graph() -> dict[str, Any]:
+@@ -174,7 +268,8 @@ def build_learning_graph() -> dict[str, Any]:
+         name: node for name, node in build_skill_nodes(roots).items()
          if node.source != "base" and (node.created_by == "agent" or node.use_count > 0)
      }
-     skill_edges = build_edges(learned_skills)
--    memory_cards = _memory_cards()
+-    skill_edges, memory_cards = build_edges(learned_skills), _memory_cards()
++    skill_edges = build_edges(learned_skills)
 +    memory_cards = _memory_cards() + _provider_memory_cards()
      memory_edges = _memory_skill_edges(memory_cards, list(learned_skills.values()))
- 
-     edges = skill_edges + memory_edges
-@@ -297,12 +393,15 @@ def build_learning_graph() -> dict[str, Any]:
-                 "label": card["title"],
-                 "kind": "memory",
-                 "memorySource": card["source"],
+     clusters = Counter(node.category for node in learned_skills.values())
+     if memory_cards:
+@@ -194,11 +289,34 @@ def build_learning_graph() -> dict[str, Any]:
+         }
+         for i, card in enumerate(memory_cards)
+     ]
++    for i, card in enumerate(memory_cards):
++        graph_nodes.append(
++            {
++                "id": f"memory:{card['source']}:{i}",
++                "label": card["title"],
++                "kind": "memory",
++                "memorySource": card["source"],
 +                "origin": card.get("origin") or "hermes",
 +                **({"memoryLevel": card["level"]} if card.get("level") else {}),
-                 "timestamp": card.get("timestamp"),
-                 "category": "memory",
-                 "useCount": 0,
-                 "state": "active",
-                 "createdBy": "memory",
-                 "pinned": False,
++                "timestamp": card.get("timestamp"),
++                "category": "memory",
++                "useCount": 0,
++                "state": "active",
++                "createdBy": "memory",
++                "pinned": False,
 +                **({"sessionId": card["sessionId"]} if card.get("sessionId") else {}),
-             }
-         )
- 
-@@ -314,6 +413,10 @@ def build_learning_graph() -> dict[str, Any]:
-             for c, n in sorted(clusters.items(), key=lambda kv: -kv[1])
-         ],
++            }
++        )
++
+     return {
+         "nodes": graph_nodes,
+         "edges": [{"source": a, "target": b} for a, b in skill_edges + memory_edges],
+         "clusters": [{"category": c, "count": n} for c, n in sorted(clusters.items(), key=lambda kv: -kv[1])],
          "memory": memory_cards,
 +        # Active external memory provider ('honcho', …) or None. The desktop
 +        # gates provider-specific journey UI (conclusion nodes) on this rather
@@ -163,16 +161,17 @@ index b655e3e948..21d9678a55 100644
 +        "memoryProvider": _active_provider_name(),
          "stats": {
              **density_stats(learned_skills, skill_edges),
-             "memory_nodes": len(memory_cards),
+             "memory_nodes": len(memory_cards), "memory_skill_edges": len(memory_edges), "learned_skills": len(learned_skills),
 diff --git a/agent/learning_graph_render.py b/agent/learning_graph_render.py
-index 479b2f5b4b..2b1d355936 100644
+index 7bbed7d23702f251f13db7439628a4b49200cf76..2e9d96700cb57f760e293f765c4f6f291cebe9ec 100644
 --- a/agent/learning_graph_render.py
 +++ b/agent/learning_graph_render.py
-@@ -214,7 +214,14 @@ def _node_label(node: dict[str, Any]) -> str:
+@@ -185,6 +185,26 @@ def _skill_category_counts(nodes: Iterable[dict[str, Any]]) -> Counter:
+     return Counter(str(n.get("category") or "skill") for n in nodes if not _is_memory(n))
  
- def _node_meta(node: dict[str, Any]) -> str:
-     if node.get("kind") == "memory":
--        source = "profile memory" if node.get("memorySource") == "profile" else "memory"
+ 
++def _node_meta(node: dict[str, Any]) -> str:
++    if node.get("kind") == "memory":
 +        mem_source = str(node.get("memorySource") or "memory")
 +        if mem_source == "profile":
 +            source = "profile memory"
@@ -181,45 +180,57 @@ index 479b2f5b4b..2b1d355936 100644
 +        else:
 +            # External memory provider (e.g. "honcho memory").
 +            source = f"{mem_source} memory"
-         return f"{source} · {format_date(_to_ts(node.get('timestamp')))}"
-     bits = [str(node.get("category") or "skill"), format_date(_to_ts(node.get("timestamp")))]
-     count = int(node.get("useCount", 0) or 0)
++        return f"{source} · {format_date(_to_ts(node.get('timestamp')))}"
++    bits = [str(node.get("category") or "skill"), format_date(_to_ts(node.get("timestamp")))]
++    count = int(node.get("useCount", 0) or 0)
++    if count:
++        bits.append(f"x{count}")
++    if node.get("pinned"):
++        bits.append("pinned")
++    return " · ".join(bits)
++
++
+ # ── Timeline chart frame ─────────────────────────────────────────────────────
+ 
+ class _ChartBucket:
 diff --git a/agent/learning_mutations.py b/agent/learning_mutations.py
-index c723b6153b..3e372bc04d 100644
+index 2ee948af1b052f8bb23bc6847c647cc16f11e51b..f3e42704b40609d76b863e6b72af35ef06b1d113 100644
 --- a/agent/learning_mutations.py
 +++ b/agent/learning_mutations.py
-@@ -17,6 +17,7 @@ file. Pure stdlib + existing skill/memory helpers.
+@@ -10,6 +10,7 @@ deleting a memory rewrites its file.
  
  from __future__ import annotations
  
 +import re
  from pathlib import Path
- from typing import Any
+ from typing import Any, Callable
  
-@@ -36,8 +37,17 @@ def _memories_dir() -> Path:
+@@ -23,9 +24,16 @@ def parse_node_kind(node_id: str) -> str:
  def _parse_memory_id(node_id: str) -> tuple[str, int]:
      """``memory:<source>:<index>`` → (source, global_index)."""
      parts = node_id.split(":", 2)
--    if len(parts) != 3 or parts[0] != "memory" or parts[1] not in _MEMORY_FILES:
 +    if len(parts) != 3 or parts[0] != "memory":
-         raise ValueError(f"bad memory node id: {node_id!r}")
++        raise ValueError(f"bad memory node id: {node_id!r}")
 +    if parts[1] not in _MEMORY_FILES:
-+        # Nodes contributed by an external memory provider (journey_cards)
-+        # carry the provider name as their source. They are read-only here:
-+        # their storage lives in the provider's backend, not in a §-file this
-+        # module can rewrite.
++        # Provider-contributed nodes are read-only because their storage lives
++        # outside the section-delimited memory files this module can rewrite.
 +        raise ValueError(
 +            f"this memory belongs to the '{parts[1]}' memory provider and is "
 +            f"read-only in the journey — manage it with the provider's own tools"
 +        )
      try:
+-        if len(parts) != 3 or parts[0] != "memory" or parts[1] not in _MEMORY_FILES:
+-            raise ValueError
          return parts[1], int(parts[2])
      except ValueError as exc:
-@@ -186,6 +196,367 @@ def _edit_memory(node_id: str, content: str) -> dict[str, Any]:
+         raise ValueError(f"bad memory node id: {node_id!r}") from exc
+@@ -155,3 +163,364 @@ def _edit_memory(node_id: str, content: str) -> dict[str, Any]:
+     chunks[local] = body
+     _write_memory(path, chunks)
      return {"ok": True, "message": f"updated memory in {path.name}"}
- 
- 
-+# ── Materialize a provider session as a Hermes session ─────────────────────
++
++
++# ── Materialize a provider session and recall journey context ──────────────
 +
 +
 +def build_provider_session_import(
@@ -416,7 +427,7 @@ index c723b6153b..3e372bc04d 100644
 +        return meta
 +
 +    # Skill node: full SKILL.md via the shared detail resolver.
-+    detail = _node_detail(node_id)
++    detail = _skill_detail(node_id)
 +    if not detail.get("ok"):
 +        raise ValueError(detail.get("message", f"could not resolve skill '{node_id}'"))
 +    meta["body"] = str(detail.get("content", "")).strip()
@@ -578,18 +589,13 @@ index c723b6153b..3e372bc04d 100644
 +        "connected_count": len(connected),
 +        "text": text,
 +    }
-+
-+
- # ── Helpers ─────────────────────────────────────────────────────────────────
- 
- 
 diff --git a/agent/memory_provider.py b/agent/memory_provider.py
-index 317ad73d5a..84df6bc3da 100644
+index b5a9d2edc5e1d7caf625c8deaa2f616a6d1fab6b..dcf722585d9598bdb9990320fbd560300a604187 100644
 --- a/agent/memory_provider.py
 +++ b/agent/memory_provider.py
-@@ -402,3 +402,78 @@ class MemoryProvider(ABC):
-         from config/env only. Default returns an empty list (nothing external).
-         """
+@@ -190,3 +190,78 @@ class MemoryProvider(ABC):
+         """Absolute paths of provider state OUTSIDE HERMES_HOME for ``hermes backup``/``import``
+         (paths outside the home dir are skipped). MUST work without ``initialize()`` or network."""
          return []
 +
 +    def journey_cards(self, limit: int = 200) -> List[Dict[str, Any]]:
@@ -667,10 +673,10 @@ index 317ad73d5a..84df6bc3da 100644
 +        """
 +        return []
 diff --git a/apps/desktop/src/api/skills.ts b/apps/desktop/src/api/skills.ts
-index cf29d2daf2..0bb176c24b 100644
+index f4d32f4dcca1feb3bba40ef201964bc556fb8e90..97b7b8040fbae27e7dfad1a5b295a105781802ad 100644
 --- a/apps/desktop/src/api/skills.ts
 +++ b/apps/desktop/src/api/skills.ts
-@@ -42,9 +42,9 @@ export function setSkillEnabled(
+@@ -43,15 +43,40 @@ export function setSkillEnabled(
    })
  }
  
@@ -682,7 +688,6 @@ index cf29d2daf2..0bb176c24b 100644
      // Backend REST contract — stays /api/learning even though the UI feature is
      // now "star map". Renaming this would break against an un-upgraded backend.
      path: '/api/learning/graph'
-@@ -87,6 +87,112 @@ export function editLearningNode(
    })
  }
  
@@ -711,95 +716,14 @@ index cf29d2daf2..0bb176c24b 100644
 +  })
 +}
 +
-+// ---------------------------------------------------------------------------
-+// Provider memory nodes — journey nodes whose facts are DERIVED by an external
-+// memory provider (e.g. Honcho conclusions) rather than authored in a Hermes
-+// session. These helpers expose the source corpus behind such a node so a user
-+// can audit provenance ("where did this fact come from?") and, if useful,
-+// resurrect the originating conversation as a first-class Hermes session.
-+// ---------------------------------------------------------------------------
-+
-+/** One raw message from a provider-side session (journey source corpus). */
-+export interface ProviderSessionMessage {
-+  content: string
-+  peer: string
-+  /** 'user' | 'assistant' when the provider knows which peer is the human. */
-+  role?: string
-+  /** Unix seconds, or null when the provider didn't record a time. */
-+  timestamp: null | number
-+}
-+
-+export interface ProviderSessionResponse {
-+  messages: ProviderSessionMessage[]
-+  provider: null | string
-+  session_id: string
-+}
-+
-+/** Source corpus behind a provider-contributed journey node — the raw
-+ *  provider-side conversation a derived fact (e.g. a Honcho conclusion)
-+ *  came from. Empty `messages` means unavailable, not an error. */
-+export function getLearningProviderSession(sessionId: string): Promise<ProviderSessionResponse> {
-+  return window.hermesDesktop.api<ProviderSessionResponse>({
-+    ...profileScoped(),
-+    path: `/api/learning/provider-session?session_id=${encodeURIComponent(sessionId)}`
-+  })
-+}
-+
-+export interface MaterializedProviderSession {
-+  created: boolean
-+  message_count: number
-+  ok: boolean
-+  provider: null | string
-+  session_id: string
-+  title: string
-+}
-+
-+/** Recreate a provider-side conversation (journey source corpus) as a real
-+ *  Hermes session, so it can be read and continued like any other session.
-+ *  Idempotent: an already-materialized conversation returns `created: false`
-+ *  with the same session id. */
-+export function materializeLearningProviderSession(sessionId: string): Promise<MaterializedProviderSession> {
-+  return window.hermesDesktop.api<MaterializedProviderSession>({
-+    ...profileScoped(),
-+    path: '/api/learning/provider-session/materialize',
-+    method: 'POST',
-+    body: { session_id: sessionId }
-+  })
-+}
-+
-+/** Safe, provenance-tagged draft text for recalling a journey node into a
-+ *  session as reference context. The recalled body is scanned, delimiter-
-+ *  defanged, and wrapped in an untrusted-data block server-side — the caller
-+ *  stashes `text` as the target session's composer draft (user reviews + sends). */
-+export interface LearningRecallDraft {
-+  connected_count: number
-+  /** Threat-scan pattern ids matched in the recalled body (empty = clean). */
-+  findings: string[]
-+  id: string
-+  kind: 'memory' | 'skill'
-+  label: string
-+  ok: boolean
-+  text: string
-+  truncated: boolean
-+}
-+
-+export function getLearningRecallDraft(id: string, profile?: string): Promise<LearningRecallDraft> {
-+  return window.hermesDesktop.api<LearningRecallDraft>({
-+    // Scope to the node's OWN profile when given (cross-profile recall from a
-+    // merged multi-profile graph); otherwise fall back to the active profile.
-+    ...profileScoped(profile),
-+    path: `/api/learning/recall-draft?id=${encodeURIComponent(id)}`
-+  })
-+}
-+
- // ---------------------------------------------------------------------------
- // Skills hub — search / preview / scan / install (parity with `hermes skills`
- // and the dashboard's Browse-hub tab). Installs spawn background actions whose
+ export interface LearningNodeDetail {
+   content: string
+   kind: 'memory' | 'skill'
 diff --git a/apps/desktop/src/app/chat/composer/focus.test.ts b/apps/desktop/src/app/chat/composer/focus.test.ts
-index 4fd2108733..44dd527a35 100644
+index 2b3cb782e14ed5b96d1be100efd849672c5987db..c8fcf47f496ed097048be51eeaecec26ab5e6693 100644
 --- a/apps/desktop/src/app/chat/composer/focus.test.ts
 +++ b/apps/desktop/src/app/chat/composer/focus.test.ts
-@@ -7,9 +7,11 @@ import {
+@@ -8,9 +8,11 @@ import {
    getActiveComposer,
    markActiveComposer,
    onComposerFocusRequest,
@@ -811,7 +735,7 @@ index 4fd2108733..44dd527a35 100644
    requestModelMenuToggle
  } from './focus'
  import { RICH_INPUT_SLOT } from './rich-editor'
-@@ -190,6 +192,42 @@ describe('resolveActive / keep-alive tab heal', () => {
+@@ -224,6 +226,42 @@ describe('resolveActive / keep-alive tab heal', () => {
      expect(getActiveComposer()).toBe('tile:front')
    })
  
@@ -855,18 +779,18 @@ index 4fd2108733..44dd527a35 100644
      mountSurface('main')
      markActiveComposer('edit')
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-slash-completions.test.tsx b/apps/desktop/src/app/chat/composer/hooks/use-slash-completions.test.tsx
-index a1e87ca53f..b8c90145d3 100644
+index 518090d96ccb1c4913a4b433ea66cb988a7b708d..70f618c33ff6a4a912e1a559145cd41939fe059a 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-slash-completions.test.tsx
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-slash-completions.test.tsx
-@@ -154,4 +154,42 @@ describe('useSlashCompletions', () => {
- 
-     expect(commandsOf(await completions(api, 'research'))).toEqual(['/research', '/research-paper-writing'])
+@@ -184,4 +184,42 @@ describe('useSlashCompletions', () => {
+     expect(groupOf('/compress')).toBe('Commands')
+     expect(groupOf('/docx')).toBe('Skills')
    })
 +
 +  // /recall is a desktop-only command with no backend twin, so the backend
 +  // completion source (commands.catalog / complete.slash) never returns it.
-+  // The fetcher must seed it locally or it "runs on Enter but never appears in
-+  // autocomplete" — the exact bug reported.
++  // The fetcher must seed it locally or it can run on Enter without appearing
++  // in autocomplete.
 +  it('surfaces desktop-only /recall on a bare slash even though the backend omits it', async () => {
 +    const request = vi.fn().mockResolvedValue(CATALOG)
 +    const api = harness({ request } as unknown as HermesGateway)
@@ -902,10 +826,10 @@ index a1e87ca53f..b8c90145d3 100644
 +  })
  })
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-slash-completions.ts b/apps/desktop/src/app/chat/composer/hooks/use-slash-completions.ts
-index 32f0038fe2..e90443a9ec 100644
+index a22dbe681301ff9803941e2980267e193550f963..44320d3bfbe11fda176142492a25b3449b655ae8 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-slash-completions.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-slash-completions.ts
-@@ -5,7 +5,9 @@ import { useCallback } from 'react'
+@@ -5,7 +5,9 @@ import { useCallback, useEffect } from 'react'
  import type { HermesGateway } from '@/hermes'
  import { sessionTitle } from '@/lib/chat-runtime'
  import {
@@ -915,7 +839,7 @@ index 32f0038fe2..e90443a9ec 100644
    desktopSkinSlashCompletions,
    desktopSlashDescription,
    type DesktopThemeCommandOption,
-@@ -55,6 +57,24 @@ function commandText(value: string): string {
+@@ -51,6 +53,24 @@ function commandText(value: string): string {
    return value.startsWith('/') ? value : `/${value}`
  }
  
@@ -940,7 +864,7 @@ index 32f0038fe2..e90443a9ec 100644
  /** How many recent sessions to surface inline before the "Browse all…" entry. */
  const SESSION_INLINE_LIMIT = 7
  
-@@ -180,7 +200,7 @@ export function useSlashCompletions(options: {
+@@ -191,7 +211,7 @@ export function useSlashCompletions(options: {
            // query takes the other branch, where nothing is hidden.
            items.push(...rankSkillCommands(skillRows, catalog.skills, { pruneUnusedBuiltins: true }))
  
@@ -950,21 +874,21 @@ index 32f0038fe2..e90443a9ec 100644
  
          const result = await cachedSlashCompletion(`slash:${text.toLowerCase()}`, () =>
 @@ -242,7 +262,9 @@ export function useSlashCompletions(options: {
-           )
-         ]
+           return { items: decorated, query }
+         }
  
--        const items = [...ranked].sort((a, b) => groupOrder.indexOf(a.group) - groupOrder.indexOf(b.group))
-+        const items = [...withDesktopOnlyBuiltins(ranked, query)].sort(
-+          (a, b) => groupOrder.indexOf(a.group ?? '') - groupOrder.indexOf(b.group ?? '')
-+        )
+-        const items = [...decorated].sort(
++        const completions = decorated.length ? decorated : withDesktopOnlyBuiltins(decorated, query)
++
++        const items = [...completions].sort(
+           (a, b) => groupOrder.indexOf(a.group ?? '') - groupOrder.indexOf(b.group ?? '')
+         )
  
-         return { items, query }
-       } catch {
 diff --git a/apps/desktop/src/app/session/hooks/use-prompt-actions/slash.ts b/apps/desktop/src/app/session/hooks/use-prompt-actions/slash.ts
-index 3d80e420e3..b07c07cceb 100644
+index 44dc819ffdc0b6cca191d9d503883bc25fa9c26a..eddd4d9e6cda0b09eeb8c07803a273852ffaaba5 100644
 --- a/apps/desktop/src/app/session/hooks/use-prompt-actions/slash.ts
 +++ b/apps/desktop/src/app/session/hooks/use-prompt-actions/slash.ts
-@@ -37,6 +37,7 @@ import {
+@@ -42,6 +42,7 @@ import {
    setYoloActive
  } from '@/store/session'
  import { $sessionStates } from '@/store/session-states'
@@ -972,7 +896,7 @@ index 3d80e420e3..b07c07cceb 100644
  import {
    applyWakeStartResult,
    applyWakeStatus,
-@@ -885,6 +886,16 @@ export function useSlashCommand(deps: SlashCommandDeps) {
+@@ -1000,6 +1001,16 @@ export function useSlashCommand(deps: SlashCommandDeps) {
          journey: async () => {
            openMemoryGraph()
          },
@@ -990,7 +914,7 @@ index 3d80e420e3..b07c07cceb 100644
          // generate→pick→hatch→adopt flow). A typed description seeds the prompt
          // so `/hatch a cyber fox` lands on the composer step prefilled.
 diff --git a/apps/desktop/src/app/starmap/color.ts b/apps/desktop/src/app/starmap/color.ts
-index acc23fbde5..132935f2ef 100644
+index acc23fbde59de6c1faa3a714b3d9df9fd6878a9d..132935f2ef1ec11fab89c2a468314f47d870f368 100644
 --- a/apps/desktop/src/app/starmap/color.ts
 +++ b/apps/desktop/src/app/starmap/color.ts
 @@ -105,6 +105,17 @@ export function memoryInkFor(primary: Rgb, bg: Rgb): Rgb {
@@ -1020,7 +944,7 @@ index acc23fbde5..132935f2ef 100644
      primary,
      skillInk: mixRgb(primary, base, darkTheme ? 0.12 : 0.18)
 diff --git a/apps/desktop/src/app/starmap/index.tsx b/apps/desktop/src/app/starmap/index.tsx
-index 28d825ac85..74b744282b 100644
+index 28d825ac8509361d2fdb5bd0ff9bd2b3ccf588e5..74b744282b417de651274efc0f7656f176c4b527 100644
 --- a/apps/desktop/src/app/starmap/index.tsx
 +++ b/apps/desktop/src/app/starmap/index.tsx
 @@ -1,15 +1,34 @@
@@ -1222,27 +1146,72 @@ index 28d825ac85..74b744282b 100644
          />
        ) : null}
      </Panel>
+diff --git a/apps/desktop/src/app/starmap/node-context-menu.test.tsx b/apps/desktop/src/app/starmap/node-context-menu.test.tsx
+index 6558d258ceb5632bbda7a3bd4f7e40683a31b011..4c4470f4dcbdfbf2783878622fcb2f558363f293 100644
+--- a/apps/desktop/src/app/starmap/node-context-menu.test.tsx
++++ b/apps/desktop/src/app/starmap/node-context-menu.test.tsx
+@@ -1,4 +1,5 @@
+ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { atom } from 'nanostores'
+ import { afterEach, describe, expect, it, vi } from 'vitest'
+ 
+ import { NodeContextMenu, type NodeMenuTarget } from './node-context-menu'
+@@ -14,7 +15,12 @@ vi.mock('@/hermes', () => ({
+   getLearningNode: vi.fn()
+ }))
+ vi.mock('@/store/notifications', () => ({ notifyError: vi.fn() }))
+-vi.mock('@/store/starmap', () => ({ evictStarmapNode: vi.fn(), loadStarmapGraph: vi.fn() }))
++vi.mock('@/store/profile', () => ({
++  $profiles: atom([]),
++  normalizeProfileKey: (name: string) => name,
++  profileLabel: (profile: { name: string }) => profile.name
++}))
++vi.mock('@/store/starmap', () => ({ $starmapSelectedProfiles: atom([]), evictStarmapNode: vi.fn(), loadStarmapGraph: vi.fn() }))
+ vi.mock('../hooks/use-on-profile-switch', () => ({ useOnProfileSwitch: vi.fn() }))
+ 
+ const target: NodeMenuTarget = { id: 'memory-1', kind: 'memory', label: 'Test memory', x: 1000, y: 750 }
+@@ -23,7 +29,7 @@ afterEach(cleanup)
+ 
+ describe('NodeContextMenu', () => {
+   it('opens a collision-aware menu anchored at the click point', async () => {
+-    render(<NodeContextMenu onClose={vi.fn()} onNodeRemoved={vi.fn()} target={target} />)
++    render(<NodeContextMenu onClose={vi.fn()} onNodeRemoved={vi.fn()} onShowProvenance={vi.fn()} target={target} />)
+ 
+     // Radix stamps the side it resolved after collision handling; the
+     // hand-rolled fixed div had no such engine and clipped near the edges.
+@@ -36,7 +42,7 @@ describe('NodeContextMenu', () => {
+   it('keeps the destructive row functional through the shared menu', async () => {
+     const onClose = vi.fn()
+ 
+-    render(<NodeContextMenu onClose={onClose} onNodeRemoved={vi.fn()} target={target} />)
++    render(<NodeContextMenu onClose={onClose} onNodeRemoved={vi.fn()} onShowProvenance={vi.fn()} target={target} />)
+ 
+     const row = await screen.findByRole('menuitem', { name: 'Delete memory' })
+ 
 diff --git a/apps/desktop/src/app/starmap/node-context-menu.tsx b/apps/desktop/src/app/starmap/node-context-menu.tsx
-index 7a5e75b32f..b35ddbe64c 100644
+index 58153e8b03dc4d769985fdc67b265e64962d28ff..4a06cd8f1ffc0474f56072d1811a6ce9b4c56acf 100644
 --- a/apps/desktop/src/app/starmap/node-context-menu.tsx
 +++ b/apps/desktop/src/app/starmap/node-context-menu.tsx
-@@ -1,4 +1,5 @@
--import { useRef, useState } from 'react'
+@@ -1,3 +1,4 @@
 +import { useStore } from '@nanostores/react'
-+import { useEffect, useRef, useState } from 'react'
+ import { useRef, useState } from 'react'
  
  import { ArchiveSkillConfirmDialog, fireOptimistic } from '@/app/learning/archive-skill-confirm-dialog'
- import { CodeEditor } from '@/components/chat/code-editor'
-@@ -6,22 +7,63 @@ import { Button } from '@/components/ui/button'
- import { ConfirmDialog } from '@/components/ui/confirm-dialog'
- import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+@@ -10,25 +11,69 @@ import {
+   DropdownMenuContent,
+   DropdownMenuItem,
+   DropdownMenuLabel,
++  DropdownMenuSub,
++  DropdownMenuSubContent,
++  DropdownMenuSubTrigger,
+   DropdownMenuTrigger
+ } from '@/components/ui/dropdown-menu'
  import { deleteLearningNode, editLearningNode, getLearningNode } from '@/hermes'
--import { notifyError } from '@/store/notifications'
--import { evictStarmapNode, loadStarmapGraph } from '@/store/starmap'
 +import { useI18n } from '@/i18n'
-+import { notifyError, notify } from '@/store/notifications'
+ import { notifyError } from '@/store/notifications'
+-import { evictStarmapNode, loadStarmapGraph } from '@/store/starmap'
 +import { $profiles, normalizeProfileKey, profileLabel } from '@/store/profile'
-+import { evictStarmapNode, loadStarmapGraph, $starmapSelectedProfiles } from '@/store/starmap'
++import { $starmapSelectedProfiles, evictStarmapNode, loadStarmapGraph } from '@/store/starmap'
  
  import { useOnProfileSwitch } from '../hooks/use-on-profile-switch'
  
@@ -1299,7 +1268,7 @@ index 7a5e75b32f..b35ddbe64c 100644
    target: NodeMenuTarget | null
  }
  
-@@ -31,13 +73,38 @@ interface EditState {
+@@ -38,14 +83,30 @@ interface EditState {
    label: string
  }
  
@@ -1317,161 +1286,104 @@ index 7a5e75b32f..b35ddbe64c 100644
    const [loading, setLoading] = useState(false)
    const [saving, setSaving] = useState(false)
    const [error, setError] = useState<null | string>(null)
-+  // Whether the "Add to a session" submenu is expanded. Reset whenever the menu
-+  // retargets (a new right-click) so it never opens pre-expanded on another node.
-+  const [showSessions, setShowSessions] = useState(false)
-+  // Whether the cross-profile insert submenu is expanded.
-+  const [showCrossProfileInsert, setShowCrossProfileInsert] = useState(false)
-+
-+  useEffect(() => {
-+    setShowSessions(false)
-+    setShowCrossProfileInsert(false)
-+  }, [target?.id])
-+
+ 
 +  // In multi-profile mode, get the profiles the node can be inserted into
 +  // (all selected profiles except the node's own profile).
 +  // Guard against profiles not being an array (defensive)
 +  const crossProfileTargets = Array.isArray(profiles) && Array.isArray(selectedProfiles)
 +    ? profiles.filter(p => {
 +        const key = normalizeProfileKey(p.name)
++
 +        return selectedProfiles.includes(key) && key !== target?.profile
 +      })
 +    : []
- 
++
    // Bumped on profile switch so an in-flight openEdit fetch from profile A can't
    // reopen the editor with A's node content after switching to B.
-@@ -120,23 +187,150 @@ export function NodeContextMenu({ onClose, onNodeRemoved, target }: NodeContextM
-           >
-             <div className="truncate px-2 py-1 text-[0.68rem] text-muted-foreground">{target.label}</div>
-             <button
--              className="block w-full cursor-pointer rounded-md px-2 py-1 text-left text-xs hover:bg-(--ui-control-active-background) hover:text-foreground disabled:opacity-50"
+   const editEpoch = useRef(0)
+@@ -128,22 +189,94 @@ export function NodeContextMenu({ onClose, onNodeRemoved, target }: NodeContextM
+             <DropdownMenuLabel className="truncate text-[0.68rem] font-normal text-muted-foreground">
+               {target.label}
+             </DropdownMenuLabel>
+-            <DropdownMenuItem
 -              disabled={loading}
--              onClick={() => void openEdit()}
--              type="button"
+-              onSelect={e => {
+-                // Keep the menu up while the node content loads; openEdit closes it.
+-                e.preventDefault()
+-                void openEdit()
+-              }}
 -            >
 -              Edit {noun}…
--            </button>
--            <button
--              className="block w-full cursor-pointer rounded-md px-2 py-1 text-left text-xs text-destructive hover:bg-destructive/10"
-+              className="block w-full cursor-pointer rounded-md px-2 py-1 text-left text-xs hover:bg-(--ui-control-active-background) hover:text-foreground"
-               onClick={() => {
--                setDeleting({ id: target.id, kind: target.kind, label: target.label })
-+                onShowProvenance(target.id)
-                 onClose()
-               }}
-               type="button"
-             >
+-            </DropdownMenuItem>
+-            <DropdownMenuItem
+-              onSelect={() => setDeleting({ id: target.id, kind: target.kind, label: target.label })}
+-              variant="destructive"
+-            >
 -              {target.kind === 'skill' ? 'Archive skill' : 'Delete memory'}
-+              {t.starmap.provenanceMenu}
-             </button>
+-            </DropdownMenuItem>
++            <DropdownMenuItem onSelect={() => onShowProvenance(target.id)}>{t.starmap.provenanceMenu}</DropdownMenuItem>
 +            {/* Feature B — /recall: insert this node's knowledge into THIS chat.
 +                Offered for every node kind. The host fetches an
 +                injection-hardened, provenance-tagged draft and inserts it into
 +                the live composer for the user to review + send. */}
 +            {onRecallIntoChat ? (
-+              <button
-+                className="block w-full cursor-pointer rounded-md px-2 py-1 text-left text-xs hover:bg-(--ui-control-active-background) hover:text-foreground"
-+                onClick={() => {
-+                  onRecallIntoChat(target)
-+                  onClose()
-+                }}
-+                type="button"
-+              >
-+                {t.starmap.recallIntoChat}
-+              </button>
++              <DropdownMenuItem onSelect={() => onRecallIntoChat(target)}>{t.starmap.recallIntoChat}</DropdownMenuItem>
 +            ) : null}
 +            {/* Feature A — "Add to a session ▸": stash this node's knowledge into
-+                one of the most-recently-active sessions' composers. Inline
-+                submenu (canvas-anchored menu can't host a native nested menu). */}
++                one of the most-recently-active sessions' composers. A real Radix
++                submenu now that the menu is anchored through DropdownMenu. */}
 +            {onAddToSession && recentSessions && recentSessions.length > 0 ? (
-+              <div>
-+                <button
-+                  aria-expanded={showSessions}
-+                  className="flex w-full cursor-pointer items-center justify-between rounded-md px-2 py-1 text-left text-xs hover:bg-(--ui-control-active-background) hover:text-foreground"
-+                  onClick={() => setShowSessions(open => !open)}
-+                  type="button"
-+                >
-+                  <span>{t.starmap.addToSession}</span>
-+                  <span className="ml-2 text-muted-foreground">{showSessions ? '▾' : '▸'}</span>
-+                </button>
-+                {showSessions ? (
-+                  <div className="ml-2 border-l border-(--ui-stroke-secondary) pl-1">
-+                    {recentSessions.map(session => (
-+                      <button
-+                        className="block w-full cursor-pointer truncate rounded-md px-2 py-1 text-left text-xs hover:bg-(--ui-control-active-background) hover:text-foreground"
-+                        key={session.key}
-+                        onClick={() => {
-+                          onAddToSession(target, session.key)
-+                          onClose()
-+                        }}
-+                        title={session.title}
-+                        type="button"
-+                      >
-+                        {session.title}
-+                      </button>
-+                    ))}
-+                  </div>
-+                ) : null}
-+              </div>
++              <DropdownMenuSub>
++                <DropdownMenuSubTrigger>{t.starmap.addToSession}</DropdownMenuSubTrigger>
++                <DropdownMenuSubContent>
++                  {recentSessions.map(session => (
++                    <DropdownMenuItem
++                      className="max-w-72 truncate"
++                      key={session.key}
++                      onSelect={() => onAddToSession(target, session.key)}
++                      title={session.title}
++                    >
++                      {session.title}
++                    </DropdownMenuItem>
++                  ))}
++                </DropdownMenuSubContent>
++              </DropdownMenuSub>
 +            ) : null}
 +            {/* Cross-profile insert — in multi-profile mode, offer to insert this
 +                node's content into another selected profile's memory. */}
 +            {onInsertIntoProfile && target.profile && crossProfileTargets.length > 0 ? (
-+              <div>
-+                <button
-+                  aria-expanded={showCrossProfileInsert}
-+                  className="flex w-full cursor-pointer items-center justify-between rounded-md px-2 py-1 text-left text-xs hover:bg-(--ui-control-active-background) hover:text-foreground"
-+                  onClick={() => setShowCrossProfileInsert(open => !open)}
-+                  type="button"
-+                >
-+                  <span>{t.starmap.insertIntoProfile(crossProfileTargets.length === 1 ? profileLabel(crossProfileTargets[0]) : '…')}</span>
-+                  <span className="ml-2 text-muted-foreground">{showCrossProfileInsert ? '▾' : '▸'}</span>
-+                </button>
-+                {showCrossProfileInsert ? (
-+                  <div className="ml-2 border-l border-(--ui-stroke-secondary) pl-1">
-+                    {crossProfileTargets.length > 1 ? (
-+                      <button
-+                        className="block w-full cursor-pointer rounded-md px-2 py-1 text-left text-xs font-medium hover:bg-(--ui-control-active-background) hover:text-foreground"
-+                        onClick={() => {
-+                          crossProfileTargets.forEach(p => onInsertIntoProfile(target, normalizeProfileKey(p.name)))
-+                          onClose()
-+                        }}
-+                        type="button"
-+                      >
-+                        {t.starmap.insertIntoAllSelected}
-+                      </button>
-+                    ) : null}
-+                    {crossProfileTargets.map(profile => (
-+                      <button
-+                        className="block w-full cursor-pointer truncate rounded-md px-2 py-1 text-left text-xs hover:bg-(--ui-control-active-background) hover:text-foreground"
-+                        key={normalizeProfileKey(profile.name)}
-+                        onClick={() => {
-+                          onInsertIntoProfile(target, normalizeProfileKey(profile.name))
-+                          onClose()
-+                        }}
-+                        title={profileLabel(profile)}
-+                        type="button"
-+                      >
-+                        {profileLabel(profile)}
-+                      </button>
-+                    ))}
-+                  </div>
-+                ) : null}
-+              </div>
++              <DropdownMenuSub>
++                <DropdownMenuSubTrigger>
++                  {t.starmap.insertIntoProfile(crossProfileTargets.length === 1 ? profileLabel(crossProfileTargets[0]) : '…')}
++                </DropdownMenuSubTrigger>
++                <DropdownMenuSubContent>
++                  {crossProfileTargets.length > 1 ? (
++                    <DropdownMenuItem
++                      className="font-medium"
++                      onSelect={() => crossProfileTargets.forEach(p => onInsertIntoProfile(target, normalizeProfileKey(p.name)))}
++                    >
++                      {t.starmap.insertIntoAllSelected}
++                    </DropdownMenuItem>
++                  ) : null}
++                  {crossProfileTargets.map(profile => (
++                    <DropdownMenuItem
++                      className="max-w-72 truncate"
++                      key={normalizeProfileKey(profile.name)}
++                      onSelect={() => onInsertIntoProfile(target, normalizeProfileKey(profile.name))}
++                      title={profileLabel(profile)}
++                    >
++                      {profileLabel(profile)}
++                    </DropdownMenuItem>
++                  ))}
++                </DropdownMenuSubContent>
++              </DropdownMenuSub>
 +            ) : null}
 +            {isProviderSource(target.memorySource) ? (
 +              <>
 +                {target.isConclusion && onStartConversation ? (
-+                  <button
-+                    className="block w-full cursor-pointer rounded-md px-2 py-1 text-left text-xs hover:bg-(--ui-control-active-background) hover:text-foreground"
-+                    onClick={() => {
-+                      onStartConversation(target)
-+                      onClose()
-+                    }}
-+                    type="button"
-+                  >
++                  <DropdownMenuItem onSelect={() => onStartConversation(target)}>
 +                    {t.starmap.conclusionStartConversation}
-+                  </button>
++                  </DropdownMenuItem>
 +                ) : null}
 +                <div className="max-w-56 px-2 py-1 text-[0.68rem] text-muted-foreground">
 +                  {t.starmap.providerReadOnly(target.memorySource)}
@@ -1479,32 +1391,30 @@ index 7a5e75b32f..b35ddbe64c 100644
 +              </>
 +            ) : (
 +              <>
-+                <button
-+                  className="block w-full cursor-pointer rounded-md px-2 py-1 text-left text-xs hover:bg-(--ui-control-active-background) hover:text-foreground disabled:opacity-50"
++                <DropdownMenuItem
 +                  disabled={loading}
-+                  onClick={() => void openEdit()}
-+                  type="button"
++                  onSelect={e => {
++                    // Keep the menu up while the node content loads; openEdit closes it.
++                    e.preventDefault()
++                    void openEdit()
++                  }}
 +                >
 +                  Edit {noun}…
-+                </button>
-+                <button
-+                  className="block w-full cursor-pointer rounded-md px-2 py-1 text-left text-xs text-destructive hover:bg-destructive/10"
-+                  onClick={() => {
-+                    setDeleting({ id: target.id, kind: target.kind, label: target.label })
-+                    onClose()
-+                  }}
-+                  type="button"
++                </DropdownMenuItem>
++                <DropdownMenuItem
++                  onSelect={() => setDeleting({ id: target.id, kind: target.kind, label: target.label })}
++                  variant="destructive"
 +                >
 +                  {target.kind === 'skill' ? 'Archive skill' : 'Delete memory'}
-+                </button>
++                </DropdownMenuItem>
 +              </>
 +            )}
-           </div>
-         </>
+           </DropdownMenuContent>
+         </DropdownMenu>
        ) : null}
 diff --git a/apps/desktop/src/app/starmap/node-sessions-dialog.tsx b/apps/desktop/src/app/starmap/node-sessions-dialog.tsx
 new file mode 100644
-index 0000000000..c06732d144
+index 0000000000000000000000000000000000000000..c06732d144e74b322e067a02d86243414bbccb31
 --- /dev/null
 +++ b/apps/desktop/src/app/starmap/node-sessions-dialog.tsx
 @@ -0,0 +1,306 @@
@@ -1816,10 +1726,10 @@ index 0000000000..c06732d144
 +}
 diff --git a/apps/desktop/src/app/starmap/profile-selector.tsx b/apps/desktop/src/app/starmap/profile-selector.tsx
 new file mode 100644
-index 0000000000..e571d7ec5c
+index 0000000000000000000000000000000000000000..0e125e9ef15ade98eb84a7e803dd4f43c9fe64b6
 --- /dev/null
 +++ b/apps/desktop/src/app/starmap/profile-selector.tsx
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,180 @@
 +import { useStore } from '@nanostores/react'
 +import { useEffect, useMemo, useState } from 'react'
 +
@@ -1855,11 +1765,15 @@ index 0000000000..e571d7ec5c
 +  // Sort profiles: active first, then by name
 +  const sortedProfiles = useMemo(() => {
 +    const activeKey = normalizeProfileKey(activeProfile)
++
 +    return [...profiles].sort((a, b) => {
 +      const aActive = normalizeProfileKey(a.name) === activeKey
 +      const bActive = normalizeProfileKey(b.name) === activeKey
-+      if (aActive && !bActive) return -1
-+      if (!aActive && bActive) return 1
++
++      if (aActive && !bActive) {return -1}
++
++      if (!aActive && bActive) {return 1}
++
 +      return profileLabel(a).localeCompare(profileLabel(b))
 +    })
 +  }, [profiles, activeProfile])
@@ -1890,6 +1804,7 @@ index 0000000000..e571d7ec5c
 +    // Always keep at least the active profile selected
 +    profiles.forEach(p => {
 +      const key = normalizeProfileKey(p.name)
++
 +      if (key !== normalizeProfileKey(activeProfile)) {
 +        toggleStarmapProfile(key, false)
 +      }
@@ -1902,6 +1817,7 @@ index 0000000000..e571d7ec5c
 +  }
 +
 +  const selectedCount = selectedProfiles.length
++
 +  const label = selectedCount === 0
 +    ? t.starmap.profileNone
 +    : selectedCount === profiles.length
@@ -1996,7 +1912,7 @@ index 0000000000..e571d7ec5c
 +}
 diff --git a/apps/desktop/src/app/starmap/recall.test.ts b/apps/desktop/src/app/starmap/recall.test.ts
 new file mode 100644
-index 0000000000..86e7cdf4f4
+index 0000000000000000000000000000000000000000..86e7cdf4f413bd5d07db76322717d1b45431248b
 --- /dev/null
 +++ b/apps/desktop/src/app/starmap/recall.test.ts
 @@ -0,0 +1,46 @@
@@ -2048,7 +1964,7 @@ index 0000000000..86e7cdf4f4
 +})
 diff --git a/apps/desktop/src/app/starmap/recall.ts b/apps/desktop/src/app/starmap/recall.ts
 new file mode 100644
-index 0000000000..6b3e762e03
+index 0000000000000000000000000000000000000000..6b3e762e030bc4c59b66d3b003b46a6148b32bf4
 --- /dev/null
 +++ b/apps/desktop/src/app/starmap/recall.ts
 @@ -0,0 +1,34 @@
@@ -2087,7 +2003,7 @@ index 0000000000..6b3e762e03
 +  return node.profile ? { id, profile: node.profile } : { id }
 +}
 diff --git a/apps/desktop/src/app/starmap/render.ts b/apps/desktop/src/app/starmap/render.ts
-index 12e26eab17..0acd6e741c 100644
+index 12e26eab17196965d85a09a6bf8d432a67d242ca..0acd6e741cf8062c8ceabe658252ccae6d7bd9a1 100644
 --- a/apps/desktop/src/app/starmap/render.ts
 +++ b/apps/desktop/src/app/starmap/render.ts
 @@ -27,9 +27,19 @@ import type {
@@ -2248,7 +2164,7 @@ index 12e26eab17..0acd6e741c 100644
 +}
 diff --git a/apps/desktop/src/app/starmap/search-sidebar.tsx b/apps/desktop/src/app/starmap/search-sidebar.tsx
 new file mode 100644
-index 0000000000..d0b6ed8ca5
+index 0000000000000000000000000000000000000000..d0b6ed8ca524201b2e4eb2cda431d722ac85e09a
 --- /dev/null
 +++ b/apps/desktop/src/app/starmap/search-sidebar.tsx
 @@ -0,0 +1,478 @@
@@ -2732,7 +2648,7 @@ index 0000000000..d0b6ed8ca5
 +}
 diff --git a/apps/desktop/src/app/starmap/search.test.ts b/apps/desktop/src/app/starmap/search.test.ts
 new file mode 100644
-index 0000000000..ea7efd80bd
+index 0000000000000000000000000000000000000000..ea7efd80bdafade5790ad0ea03d64960a9fabb94
 --- /dev/null
 +++ b/apps/desktop/src/app/starmap/search.test.ts
 @@ -0,0 +1,220 @@
@@ -2958,10 +2874,10 @@ index 0000000000..ea7efd80bd
 +})
 diff --git a/apps/desktop/src/app/starmap/search.ts b/apps/desktop/src/app/starmap/search.ts
 new file mode 100644
-index 0000000000..b98a8b36aa
+index 0000000000000000000000000000000000000000..a5e934104a3deaccbc866cfb44b7eae48641a33d
 --- /dev/null
 +++ b/apps/desktop/src/app/starmap/search.ts
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,354 @@
 +import { type Codec, persistentAtom } from '@/lib/persisted'
 +import type { StarmapGraph, StarmapNode } from '@/types/hermes'
 +
@@ -3037,9 +2953,11 @@ index 0000000000..b98a8b36aa
 +  if ((memoryProvider ?? '').trim().toLowerCase() !== 'honcho') {
 +    return false
 +  }
++
 +  if ((n.memorySource ?? '').toLowerCase() !== 'honcho') {
 +    return false
 +  }
++
 +  return DERIVED_LEVELS.has((n.memoryLevel ?? '').trim().toLowerCase())
 +}
 +
@@ -3315,7 +3233,7 @@ index 0000000000..b98a8b36aa
 +  $savedSearches.set($savedSearches.get().filter(s => savedKey(s) !== key))
 +}
 diff --git a/apps/desktop/src/app/starmap/share-code.test.ts b/apps/desktop/src/app/starmap/share-code.test.ts
-index 6cf33f869f..d53d2a5db7 100644
+index 6cf33f869fa4dfecc1bf6c6ad53aba9b281fb731..d53d2a5db7a3ed0ce429b8fe743dedc85325e103 100644
 --- a/apps/desktop/src/app/starmap/share-code.test.ts
 +++ b/apps/desktop/src/app/starmap/share-code.test.ts
 @@ -150,10 +150,38 @@ describe('share-code', () => {
@@ -3359,7 +3277,7 @@ index 6cf33f869f..d53d2a5db7 100644
      const code = encodeShareCode(sampleGraph())
      // Flip a mid-payload char (trailing base64 bits can be dropped on decode).
 diff --git a/apps/desktop/src/app/starmap/share-code.ts b/apps/desktop/src/app/starmap/share-code.ts
-index 7531715408..326c481448 100644
+index 7531715408f3d69faa0897dbb48bd31ab1f32e88..326c481448d614252adf70a679a6871a4512d38d 100644
 --- a/apps/desktop/src/app/starmap/share-code.ts
 +++ b/apps/desktop/src/app/starmap/share-code.ts
 @@ -1,6 +1,8 @@
@@ -3554,7 +3472,7 @@ index 7531715408..326c481448 100644
  })
 diff --git a/apps/desktop/src/app/starmap/sources.ts b/apps/desktop/src/app/starmap/sources.ts
 new file mode 100644
-index 0000000000..84638d56ce
+index 0000000000000000000000000000000000000000..84638d56cedf10bc05579b2d3e8858a9c0ac6097
 --- /dev/null
 +++ b/apps/desktop/src/app/starmap/sources.ts
 @@ -0,0 +1,6 @@
@@ -3565,10 +3483,10 @@ index 0000000000..84638d56ce
 +export const isProviderSource = (source?: null | string): source is string =>
 +  Boolean(source && source !== 'memory' && source !== 'profile')
 diff --git a/apps/desktop/src/app/starmap/star-map.tsx b/apps/desktop/src/app/starmap/star-map.tsx
-index 2a23bc2ef5..70216490ad 100644
+index 56af21912e44f42d515a22e234c1324dbbe606eb..58e81f65a3298e1f298ad806b5a02149e3d92428 100644
 --- a/apps/desktop/src/app/starmap/star-map.tsx
 +++ b/apps/desktop/src/app/starmap/star-map.tsx
-@@ -1,16 +1,25 @@
+@@ -1,18 +1,27 @@
 +import { useStore } from '@nanostores/react'
  import { type Simulation } from 'd3-force'
  import { atom, type WritableAtom } from 'nanostores'
@@ -3577,6 +3495,7 @@ index 2a23bc2ef5..70216490ad 100644
  import { useThemeEpoch } from '@/hooks/use-theme-epoch'
 +import { useI18n } from '@/i18n'
 +import { Search, SlidersHorizontal } from '@/lib/icons'
+ import { createRendererLoopPauseController } from '@/lib/renderer-loop-pause'
  import { createDoubleTapDetector, isSmartZoomWheel } from '@/lib/trackpad-gestures'
 +import { $activeProfile } from '@/store/profile'
  import type { StarmapGraph } from '@/types/hermes'
@@ -3586,8 +3505,9 @@ index 2a23bc2ef5..70216490ad 100644
  import { RING_OUTER, TILT, ZOOM_MAX, ZOOM_MIN } from './constants'
  import { clamp, distToSegmentSq, fitScale, fitViewport, nodeRadius } from './geometry'
  import { NodeContextMenu, type NodeMenuTarget } from './node-context-menu'
--import { drawScene, drawScramble } from './render'
 +import { NodeSessionsDialog } from './node-sessions-dialog'
+ import { shouldIgnorePlaybackHotkey } from './playback-hotkey'
+-import { drawScene, drawScramble } from './render'
 +import { ProfileSelector } from './profile-selector'
 +import type { RecallNodeRef } from './recall'
 +import { drawScene, drawScramble, drawSearchPulse } from './render'
@@ -3596,7 +3516,7 @@ index 2a23bc2ef5..70216490ad 100644
  import { decodeShareCode, encodeShareCode, ShareCodeError } from './share-code'
  import { ShareControls } from './share-controls'
  import { buildSimulation } from './simulation'
-@@ -95,19 +104,44 @@ function RevealLabel({ axis, revealStore }: { axis: TimeAxis; revealStore: Writa
+@@ -97,19 +106,44 @@ function RevealLabel({ axis, revealStore }: { axis: TimeAxis; revealStore: Writa
  // A tilted, top-down star map of what Hermes has learned. Time is RADIAL: oldest
  // at the core, newest on the outer rings. This component owns the refs, effects
  // and pointer wiring; layout lives in simulation.ts and painting in render.ts.
@@ -3642,7 +3562,7 @@ index 2a23bc2ef5..70216490ad 100644
  
    const simRef = useRef<null | Simulation<SimNode, SimLink>>(null)
    const nodesRef = useRef<SimNode[]>([])
-@@ -155,6 +189,24 @@ export function StarMap({
+@@ -157,6 +191,24 @@ export function StarMap({
  
    const [selectedId, setSelectedId] = useState<null | string>(null)
    const [menuTarget, setMenuTarget] = useState<NodeMenuTarget | null>(null)
@@ -3667,7 +3587,7 @@ index 2a23bc2ef5..70216490ad 100644
    const [size, setSize] = useState({ h: 0, w: 0 })
    // Increments on every theme repaint (shared hook) so the legend swatch and the
    // canvas palette re-resolve against the freshly-painted CSS custom properties.
-@@ -162,6 +214,9 @@ export function StarMap({
+@@ -164,6 +216,9 @@ export function StarMap({
    // Memory's swatch color — the same complementary-of-primary the canvas uses,
    // so the legend matches the rendered diamonds exactly.
    const [memoryColor, setMemoryColor] = useState('var(--theme-secondary)')
@@ -3677,7 +3597,7 @@ index 2a23bc2ef5..70216490ad 100644
  
    // Time scrubber: reveal 1 = the whole map (idle default); lower values hide
    // not-yet-reached nodes so playing/scrubbing "builds it up". revealRef feeds
-@@ -225,6 +280,68 @@ export function StarMap({
+@@ -227,6 +282,68 @@ export function StarMap({
      }
    }, [])
  
@@ -3746,7 +3666,7 @@ index 2a23bc2ef5..70216490ad 100644
    const memById = useMemo(() => {
      const m = new Map<string, MemoryCard>()
      graph.memory.forEach((card, i) => m.set(`memory:${card.source}:${i}`, card))
-@@ -247,6 +364,36 @@ export function StarMap({
+@@ -249,6 +366,36 @@ export function StarMap({
      return m
    }, [graph.edges, graph.nodes])
  
@@ -3783,7 +3703,7 @@ index 2a23bc2ef5..70216490ad 100644
    // Track the wrapper size.
    useEffect(() => {
      const el = wrapRef.current
-@@ -483,7 +630,9 @@ export function StarMap({
+@@ -479,7 +626,9 @@ export function StarMap({
        const bgVal =
          style.getPropertyValue('--background').trim() || style.getPropertyValue('--dt-background').trim() || '#000'
  
@@ -3794,7 +3714,7 @@ index 2a23bc2ef5..70216490ad 100644
      }
    }, [size, themeEpoch])
  
-@@ -574,9 +723,13 @@ export function StarMap({
+@@ -562,9 +711,13 @@ export function StarMap({
          const { animating, ringLabelRects } = drawScene({
            adjacency: adjacencyRef.current,
            byId: byIdRef.current,
@@ -3808,7 +3728,7 @@ index 2a23bc2ef5..70216490ad 100644
            focusId: selectedIdRef.current ?? hoverRef.current,
            hoverId: hoverRef.current,
            hoverLink: hoveredLinkRef.current,
-@@ -616,6 +769,22 @@ export function StarMap({
+@@ -604,6 +757,22 @@ export function StarMap({
          ctx.drawImage(staticCanvas, 0, 0)
          drawScramble({ ctx, dpr: dprRef.current, palette, rings: ringsRef.current, vp: viewportRef.current })
        }
@@ -3831,7 +3751,7 @@ index 2a23bc2ef5..70216490ad 100644
      }
  
      const frame = (ts: number) => {
-@@ -706,6 +875,12 @@ export function StarMap({
+@@ -691,6 +860,12 @@ export function StarMap({
      let bestD = Infinity
  
      for (const n of nodesRef.current) {
@@ -3844,7 +3764,7 @@ index 2a23bc2ef5..70216490ad 100644
        const r = nodeRadius(n) * nodeK + 6
        const sx = n.x * vp.k + vp.x
        const sy = n.y * vp.k * TILT + vp.y
-@@ -845,9 +1020,18 @@ export function StarMap({
+@@ -830,9 +1005,18 @@ export function StarMap({
  
      // A click (press without movement) toggles a ring date, a node, or clears.
      if (drag.mode === 'pan' && !drag.moved) {
@@ -3865,7 +3785,7 @@ index 2a23bc2ef5..70216490ad 100644
          dragRef.current = { id: null, mode: 'none', moved: false, ring: null, sx: 0, sy: 0, vp: viewportRef.current }
  
          return
-@@ -877,6 +1061,22 @@ export function StarMap({
+@@ -862,6 +1046,22 @@ export function StarMap({
      endDrag()
    }
  
@@ -3888,7 +3808,7 @@ index 2a23bc2ef5..70216490ad 100644
    const onContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
      e.preventDefault()
      const { x, y } = localXY(e)
-@@ -889,8 +1089,16 @@ export function StarMap({
+@@ -874,8 +1074,16 @@ export function StarMap({
      setSelectedId(node.id)
      setMenuTarget({
        id: node.id,
@@ -3905,7 +3825,7 @@ index 2a23bc2ef5..70216490ad 100644
        x: e.clientX,
        y: e.clientY
      })
-@@ -925,8 +1133,9 @@ export function StarMap({
+@@ -910,8 +1118,9 @@ export function StarMap({
      <div className="relative min-h-0 flex-1 overflow-hidden" ref={wrapRef}>
        <canvas
          className="block touch-none select-none text-foreground"
@@ -3916,7 +3836,7 @@ index 2a23bc2ef5..70216490ad 100644
          onMouseDown={onMouseDown}
          onMouseLeave={onMouseLeave}
          onMouseMove={onMouseMove}
-@@ -936,14 +1145,131 @@ export function StarMap({
+@@ -921,14 +1130,131 @@ export function StarMap({
        />
  
        <NodeContextMenu
@@ -4048,7 +3968,7 @@ index 2a23bc2ef5..70216490ad 100644
        {/* Timeline scrubber — centered along the top, clear of the close button.
            z-20 lifts it above the titlebar's app-region drag layer (z-10) so the
            scrubber receives pointer events instead of dragging the window. */}
-@@ -964,6 +1290,11 @@ export function StarMap({
+@@ -949,6 +1275,11 @@ export function StarMap({
          <ShareControls imported={imported} onImport={importCode} onResetMap={onResetMap} shareCode={shareCode} />
        </div>
  
@@ -4060,7 +3980,7 @@ index 2a23bc2ef5..70216490ad 100644
        {/* Legend — bottom-left, one entry per line like a conventional key. */}
        <div className="pointer-events-none absolute bottom-2 left-2 flex flex-col gap-1 text-[0.62rem] text-muted-foreground">
          <span className="flex items-center gap-1.5">
-@@ -972,6 +1303,16 @@ export function StarMap({
+@@ -957,6 +1288,16 @@ export function StarMap({
          <span className="flex items-center gap-1.5">
            <span className="inline-block size-2 rotate-45" style={{ backgroundColor: memoryColor }} /> memory
          </span>
@@ -4078,7 +3998,7 @@ index 2a23bc2ef5..70216490ad 100644
          <RevealLabel axis={timeAxis} revealStore={revealStore} />
        </div>
 diff --git a/apps/desktop/src/app/starmap/types.ts b/apps/desktop/src/app/starmap/types.ts
-index ab74e5396a..265a26e96f 100644
+index ab74e5396a40303cdd87c325add99cf21e3f9f64..265a26e96f5bebcc8701ab340f62111ad77e89db 100644
 --- a/apps/desktop/src/app/starmap/types.ts
 +++ b/apps/desktop/src/app/starmap/types.ts
 @@ -64,6 +64,7 @@ export interface Palette {
@@ -4089,11 +4009,100 @@ index ab74e5396a..265a26e96f 100644
    darkTheme: boolean
    inkInv: string
    memoryInk: Rgb
+diff --git a/apps/desktop/src/hermes.ts b/apps/desktop/src/hermes.ts
+index 09eabaaa06cc5a92eacd42ed0a8b8a9c9d450aca..f75edc0a6288683405b69a7ae37610c22efca36c 100644
+--- a/apps/desktop/src/hermes.ts
++++ b/apps/desktop/src/hermes.ts
+@@ -4,6 +4,9 @@
+ // client is the one module with internals: profileScoped / connectionScoped /
+ // capabilityScoped are shared across api/ but must not reach call sites, or
+ // request scoping stops having a single owner.
++
++import { profileScoped as _profileScoped } from './api/client'
++
+ export {
+   getApiRequestConnection,
+   getApiRequestProfile,
+@@ -130,3 +133,74 @@ export type {
+   WebhookRoute,
+   WebhooksResponse
+ } from '@/types/hermes'
++
++// ── Journey/Learning API ──────────────────────────────────────────────────
++
++export interface LearningRecallDraft {
++  connected_count: number
++  /** Threat-scan pattern ids matched in the recalled body (empty = clean). */
++  findings: string[]
++  id: string
++  kind: 'memory' | 'skill'
++  label: string
++  ok: boolean
++  text: string
++  truncated: boolean
++}
++
++export function getLearningRecallDraft(id: string, profile?: string): Promise<LearningRecallDraft> {
++  const scope = profile ? { profile } : _profileScoped()
++
++  return window.hermesDesktop.api<LearningRecallDraft>({
++    ...scope,
++    path: `/api/learning/recall-draft?id=${encodeURIComponent(id)}`
++  })
++}
++
++/** One raw message from a provider-side session (journey source corpus). */
++export interface ProviderSessionMessage {
++  content: string
++  peer: string
++  /** 'user' | 'assistant' when the provider knows which peer is the human. */
++  role?: string
++  /** Unix seconds, or null when the provider didn't record a time. */
++  timestamp: null | number
++}
++
++export interface ProviderSessionResponse {
++  messages: ProviderSessionMessage[]
++  provider: null | string
++  session_id: string
++}
++
++/** Source corpus behind a provider-contributed journey node — the raw
++ *  provider-side conversation a derived fact (e.g. a Honcho conclusion)
++ *  came from. Empty `messages` means unavailable, not an error. */
++export function getLearningProviderSession(sessionId: string): Promise<ProviderSessionResponse> {
++  return window.hermesDesktop.api<ProviderSessionResponse>({
++    ..._profileScoped(),
++    path: `/api/learning/provider-session?session_id=${encodeURIComponent(sessionId)}`
++  })
++}
++
++export interface MaterializedProviderSession {
++  created: boolean
++  message_count: number
++  ok: boolean
++  provider: null | string
++  session_id: string
++  title: string
++}
++
++/** Recreate a provider-side conversation (journey source corpus) as a real
++ *  Hermes session, so it can be read and continued like any other session.
++ *  Idempotent: an already-materialized conversation returns `created: false`
++ *  with the same session id. */
++export function materializeLearningProviderSession(sessionId: string): Promise<MaterializedProviderSession> {
++  return window.hermesDesktop.api<MaterializedProviderSession>({
++    ..._profileScoped(),
++    path: '/api/learning/provider-session/materialize',
++    method: 'POST',
++    body: { session_id: sessionId }
++  })
++}
 diff --git a/apps/desktop/src/i18n/en.ts b/apps/desktop/src/i18n/en.ts
-index 26c50a4200..717d0550e1 100644
+index 3014a98acb0f654fc169ff3ec449908c7a6de805..b91819bee54d6f06a7fb2879f0d205f6150325b0 100644
 --- a/apps/desktop/src/i18n/en.ts
 +++ b/apps/desktop/src/i18n/en.ts
-@@ -1355,7 +1355,74 @@ export const en: Translations = {
+@@ -1795,7 +1795,74 @@ export const en: Translations = {
      importEmpty: 'Paste a map code to load it.',
      importSuccess: nodes => `Loaded a map with ${nodes} ${nodes === 1 ? 'node' : 'nodes'}.`,
      importedBadge: 'imported map',
@@ -4168,12 +4177,12 @@ index 26c50a4200..717d0550e1 100644
 +    crossProfileInsertFailed: "Could not insert into that bot's memory."
    },
    agents: {
-     close: 'Close agents',
+     extendedTranscript: 'Extended transcript',
 diff --git a/apps/desktop/src/i18n/types.ts b/apps/desktop/src/i18n/types.ts
-index 5c51c20fdf..15b0a83fd6 100644
+index baf2a1b20689953f124852f5df5ed12ac53831cf..89c0139c4c42f3e2632260206945297067d86aa9 100644
 --- a/apps/desktop/src/i18n/types.ts
 +++ b/apps/desktop/src/i18n/types.ts
-@@ -1191,6 +1191,70 @@ export interface Translations {
+@@ -1586,6 +1586,70 @@ export interface Translations {
      importSuccess: (nodes: number) => string
      importedBadge: string
      resetToMine: string
@@ -4229,7 +4238,7 @@ index 5c51c20fdf..15b0a83fd6 100644
 +    addToSession: string
 +    addToSessionDone: (title: string) => string
 +    recallFailed: string
-+    // Multi-profile mode (bot memory consolidation)
++    // Multi-profile mode
 +    profileSelector: string
 +    profileSelectorHint: string
 +    profileAll: string
@@ -4243,12 +4252,12 @@ index 5c51c20fdf..15b0a83fd6 100644
 +    crossProfileInsertFailed: string
    }
    agents: {
-     close: string
+     extendedTranscript: string
 diff --git a/apps/desktop/src/i18n/zh.ts b/apps/desktop/src/i18n/zh.ts
-index 3d8f0fdfe2..fc7c531f2f 100644
+index 2d6f87f884469b4586e28583d0a64a3184bd8057..fe3000b67447cd6997d2a930d050bda632277715 100644
 --- a/apps/desktop/src/i18n/zh.ts
 +++ b/apps/desktop/src/i18n/zh.ts
-@@ -1544,7 +1544,71 @@ export const zh: Translations = {
+@@ -1991,7 +1991,71 @@ export const zh = defineLocale({
      importEmpty: '粘贴图谱代码以加载。',
      importSuccess: nodes => `已加载包含 ${nodes} 个节点的图谱。`,
      importedBadge: '导入的图谱',
@@ -4320,20 +4329,20 @@ index 3d8f0fdfe2..fc7c531f2f 100644
 +    crossProfileInsertFailed: '无法插入到该机器人的记忆中。'
    },
    agents: {
-     close: '关闭代理',
+     extendedTranscript: '扩展记录',
 diff --git a/apps/desktop/src/lib/desktop-slash-commands.test.ts b/apps/desktop/src/lib/desktop-slash-commands.test.ts
-index a3876087d8..274a5d884f 100644
+index 43726561eb18e9ba2e0fa49a09a6e736f87b8322..80ee40ce39084e396801392b26557af6f0060043 100644
 --- a/apps/desktop/src/lib/desktop-slash-commands.test.ts
 +++ b/apps/desktop/src/lib/desktop-slash-commands.test.ts
-@@ -1,6 +1,7 @@
- import { describe, expect, it } from 'vitest'
- 
+@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
  import {
+   type CommandCatalogMeta,
+   type CommandsCatalogLike,
 +  desktopBuiltinSlashCompletions,
    desktopSkinSlashCompletions,
+   type DesktopSlashArgumentMode,
    desktopSlashCommandArgumentMode,
-   desktopSlashDescription,
-@@ -175,6 +176,39 @@ describe('desktop slash command curation', () => {
+@@ -294,6 +295,39 @@ describe('desktop slash command curation', () => {
      expect(desktopSlashUnavailableMessage('/journey')).toBeNull()
    })
  
@@ -4374,18 +4383,18 @@ index a3876087d8..274a5d884f 100644
      expect(isDesktopSlashSuggestion('/reset')).toBe(false)
      expect(isDesktopSlashCommand('/reset')).toBe(true)
 diff --git a/apps/desktop/src/lib/desktop-slash-commands.ts b/apps/desktop/src/lib/desktop-slash-commands.ts
-index 495479899d..fc3ef4949d 100644
+index f1decc521d1ea6fe5505072d0cc145009eac311a..c519b5a01b5a5c8dd10da5e0b9ff4724dd48b1d0 100644
 --- a/apps/desktop/src/lib/desktop-slash-commands.ts
 +++ b/apps/desktop/src/lib/desktop-slash-commands.ts
-@@ -54,6 +54,7 @@ export type DesktopActionId =
+@@ -66,6 +66,7 @@ export type DesktopActionId =
    | 'new'
    | 'pet'
    | 'profile'
 +  | 'recall'
    | 'skin'
+   | 'stop'
    | 'title'
-   | 'wake'
-@@ -202,6 +203,11 @@ const DESKTOP_COMMAND_SPECS: readonly DesktopCommandSpec[] = [
+@@ -221,6 +222,11 @@ const DESKTOP_COMMAND_SPECS: readonly DesktopCommandSpec[] = [
      aliases: ['/learning', '/memory-graph'],
      surface: action('journey')
    },
@@ -4397,8 +4406,8 @@ index 495479899d..fc3ef4949d 100644
  
    // Overlay pickers
    { name: '/model', description: 'Switch the model for this session', surface: picker('model'), hidden: true },
-@@ -515,6 +521,39 @@ export function desktopSlashCommandArgumentMode(command: string): DesktopSlashAr
-   return resolveDesktopCommand(command)?.argumentMode ?? null
+@@ -580,6 +586,39 @@ export function desktopSlashCommandArgumentMode(command: string): DesktopSlashAr
+   return resolveDesktopCommand(command)?.argumentMode ?? asArgumentMode(catalogMeta(command)?.argument_mode) ?? null
  }
  
 +/**
@@ -4438,7 +4447,7 @@ index 495479899d..fc3ef4949d 100644
    themes: DesktopThemeCommandOption[],
    activeThemeName: string,
 diff --git a/apps/desktop/src/lib/loadout.ts b/apps/desktop/src/lib/loadout.ts
-index b687690c45..14ae8d8bf9 100644
+index b687690c45a99b56b045663d9f965e9e9b45e5e1..14ae8d8bf9e7549695a09a97e15fd8b44d4b8fdc 100644
 --- a/apps/desktop/src/lib/loadout.ts
 +++ b/apps/desktop/src/lib/loadout.ts
 @@ -199,6 +199,10 @@ export interface LoadoutSpec<T> {
@@ -4473,7 +4482,7 @@ index b687690c45..14ae8d8bf9 100644
        throw new Err(err instanceof Error ? `${Noun} is malformed: ${err.message}` : `${Noun} is malformed.`)
      }
 diff --git a/apps/desktop/src/store/starmap.ts b/apps/desktop/src/store/starmap.ts
-index b43a52bad9..bb855fe2af 100644
+index b43a52bad9b0b13e91ebe75e87ab2090c9041348..991a4a090067d4580276d9ac11598ad0ed5ebd00 100644
 --- a/apps/desktop/src/store/starmap.ts
 +++ b/apps/desktop/src/store/starmap.ts
 @@ -1,6 +1,7 @@
@@ -4485,7 +4494,7 @@ index b43a52bad9..bb855fe2af 100644
  import type { StarmapGraph } from '@/types/hermes'
  
  // On-demand cache for the star map. The graph scan touches the skills catalog +
-@@ -10,6 +11,30 @@ export const $starmapGraph = atom<StarmapGraph | null>(null)
+@@ -10,6 +11,32 @@ export const $starmapGraph = atom<StarmapGraph | null>(null)
  export const $starmapLoading = atom(false)
  export const $starmapError = atom<null | string>(null)
  
@@ -4507,16 +4516,18 @@ index b43a52bad9..bb855fe2af 100644
 +
 +export function toggleStarmapProfile(profile: string, enabled: boolean): void {
 +  const current = $starmapSelectedProfiles.get()
++
 +  const next = enabled
 +    ? [...new Set([...current, profile])]
 +    : current.filter(p => p !== profile)
++
 +  $starmapSelectedProfiles.set(next)
 +}
 +
  let inflight: Promise<void> | null = null
  
  export async function loadStarmapGraph(force = false): Promise<void> {
-@@ -26,7 +51,16 @@ export async function loadStarmapGraph(force = false): Promise<void> {
+@@ -26,7 +53,16 @@ export async function loadStarmapGraph(force = false): Promise<void> {
  
    inflight = (async () => {
      try {
@@ -4534,7 +4545,7 @@ index b43a52bad9..bb855fe2af 100644
      } catch (err) {
        $starmapError.set(err instanceof Error ? err.message : String(err))
      } finally {
-@@ -63,3 +97,21 @@ export function resetStarmapGraph(): void {
+@@ -63,3 +99,21 @@ export function resetStarmapGraph(): void {
    $starmapGraph.set(null)
    $starmapError.set(null)
  }
@@ -4557,10 +4568,10 @@ index b43a52bad9..bb855fe2af 100644
 +  $starmapRecallMode.set(false)
 +}
 diff --git a/apps/desktop/src/types/hermes.ts b/apps/desktop/src/types/hermes.ts
-index 2c80596c6a..d87093d342 100644
+index 03007c4226f0aa02ded5749528d662c254c78e0b..32d07cbbf827b741a644723c45c634862fd0011d 100644
 --- a/apps/desktop/src/types/hermes.ts
 +++ b/apps/desktop/src/types/hermes.ts
-@@ -721,19 +721,45 @@ export interface StarmapNode {
+@@ -742,19 +742,45 @@ export interface StarmapNode {
    id: string
    label: string
    kind: 'memory' | 'skill'
@@ -4607,7 +4618,7 @@ index 2c80596c6a..d87093d342 100644
  }
  
  export interface StarmapCluster {
-@@ -743,10 +769,13 @@ export interface StarmapCluster {
+@@ -764,10 +790,13 @@ export interface StarmapCluster {
  
  /** Freeform memory rendered as a card — never a graph node. */
  export interface StarmapMemoryCard {
@@ -4622,7 +4633,7 @@ index 2c80596c6a..d87093d342 100644
  }
  
  export interface StarmapGraph {
-@@ -755,6 +784,15 @@ export interface StarmapGraph {
+@@ -776,6 +805,15 @@ export interface StarmapGraph {
    clusters: StarmapCluster[]
    memory: StarmapMemoryCard[]
    stats: Record<string, unknown>
@@ -4638,21 +4649,20 @@ index 2c80596c6a..d87093d342 100644
  }
  
  export interface ContextUsageCategory {
-diff --git a/contributors/emails/brucex2710@gmail.com b/contributors/emails/brucex2710@gmail.com
-deleted file mode 100644
-index ab2f6aa226..0000000000
---- a/contributors/emails/brucex2710@gmail.com
-+++ /dev/null
-@@ -1 +0,0 @@
--brucexu-eth
 diff --git a/hermes_cli/web_models.py b/hermes_cli/web_models.py
-index 2a44cfef08..b1b773ffba 100644
+index 729b44add2967a9dd9e4f3c1ac12888ae14691f4..edb61de1dd1c3677b0630076cbcfb7f6402ef018 100644
 --- a/hermes_cli/web_models.py
 +++ b/hermes_cli/web_models.py
-@@ -283,6 +283,11 @@ class LearningNodeRef(BaseModel):
+@@ -207,6 +207,17 @@ class LearningNodeRef(BaseModel):
+     id: str
      profile: Optional[str] = None
  
- 
++class LearningNodeCrossInsert(BaseModel):
++    id: str
++    source_profile: str
++    target_profile: str
++
++
 +class ProviderSessionMaterialize(BaseModel):
 +    session_id: str
 +    profile: Optional[str] = None
@@ -4661,46 +4671,28 @@ index 2a44cfef08..b1b773ffba 100644
  class LearningNodeEdit(BaseModel):
      id: str
      content: str
-diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
-index 699b8017f8..ad256852f1 100644
---- a/hermes_cli/web_server.py
-+++ b/hermes_cli/web_server.py
-@@ -1527,6 +1527,7 @@ from hermes_cli.web_models import (  # noqa: F401
-     CuratorPause,
-     LearningNodeRef,
-     LearningNodeEdit,
+diff --git a/hermes_cli/web_routers/status.py b/hermes_cli/web_routers/status.py
+index d4d8b0b6522773e4f75bc7b77c82616f4abed47b..bd4411e944387d7720406daaa8ef235ef07ccb7e 100644
+--- a/hermes_cli/web_routers/status.py
++++ b/hermes_cli/web_routers/status.py
+@@ -24,7 +24,14 @@ from gateway.status import (
+ from hermes_cli import __version__, __release_date__
+ from hermes_cli.config import get_config_path, get_env_path
+ from hermes_constants import get_process_hermes_home, profile_name_for_home
+-from hermes_cli.web_models import CuratorPause, LearningNodeRef, LearningNodeEdit, DebugShareRequest
++from hermes_cli.web_models import (
++    CuratorPause,
++    DebugShareRequest,
++    LearningNodeCrossInsert,
++    LearningNodeEdit,
++    LearningNodeRef,
 +    ProviderSessionMaterialize,
-     DebugShareRequest,
-     TTSSpeakRequest,
-     OAuthSubmitBody,
-@@ -4139,12 +4140,24 @@ async def run_curator():
- 
- 
- @app.get("/api/learning/graph")
--async def get_learning_graph(profile: Optional[str] = None):
-+async def get_learning_graph(profile: Optional[str] = None, profiles: Optional[str] = None):
-     """Learning graph payload for the desktop panel.
- 
-     Profile-scoped view of learned, non-base skills plus memory chunks, with
-     graph links derived from skill relations and memory-skill overlap.
-+
-+    Multi-profile mode: pass `profiles` as a comma-separated list of profile
-+    names to merge graphs from multiple profiles. Each node gains a `profile`
-+    field indicating which profile it came from. Node ids are prefixed with
-+    `<profile>:` to disambiguate across profiles.
-     """
-+    # Multi-profile mode: merge graphs from multiple profiles
-+    if profiles:
-+        profile_list = [p.strip() for p in profiles.split(",") if p.strip()]
-+        if profile_list:
-+            return await _get_multi_profile_learning_graph(profile_list)
-+
-+    # Single-profile mode (original behavior)
-     def _run():
-         from agent.learning_graph import build_learning_graph
- 
-@@ -4160,6 +4173,118 @@ async def get_learning_graph(profile: Optional[str] = None):
-         raise HTTPException(status_code=500, detail="Failed to build learning graph")
++)
+ from hermes_cli.web_routers._common import scoped_to_thread
+ from pathlib import Path
+ from typing import Any, Dict, Optional
+@@ -580,9 +587,118 @@ async def run_curator():
+     return _spawn_action(["curator", "run"], "curator-run", "Failed to run curator")
  
  
 +async def _get_multi_profile_learning_graph(profile_names: list[str]):
@@ -4711,6 +4703,7 @@ index 699b8017f8..ad256852f1 100644
 +    the "primary" profile.
 +    """
 +    from agent.learning_graph import build_learning_graph
++    from hermes_cli.web_routers._common import _profile_scope
 +
 +    def _build_for_profile(profile_name: str):
 +        with _profile_scope(profile_name):
@@ -4718,14 +4711,10 @@ index 699b8017f8..ad256852f1 100644
 +
 +    merged_nodes = []
 +    merged_edges = []
-+    merged_clusters = {}
++    merged_clusters: Dict[str, int] = {}
 +    merged_memory = []
 +    merged_stats = {
-+        "profiles": [],
-+        "nodes": 0,
-+        "related_edges": 0,
-+        "memory_nodes": 0,
-+        "learned_skills": 0,
++        "profiles": [], "nodes": 0, "related_edges": 0, "memory_nodes": 0, "learned_skills": 0,
 +    }
 +
 +    try:
@@ -4752,17 +4741,12 @@ index 699b8017f8..ad256852f1 100644
 +            # Prefix node ids with profile name for disambiguation
 +            id_prefix = f"{profile_name}:"
 +
-+            # Add nodes with profile attribution
 +            for node in graph.get("nodes", []):
-+                prefixed_id = f"{id_prefix}{node['id']}"
 +                merged_nodes.append({
-+                    **node,
-+                    "id": prefixed_id,
-+                    "profile": profile_name,
++                    **node, "id": f"{id_prefix}{node['id']}", "profile": profile_name,
 +                    "_originalId": node["id"],  # Keep original for mutations
 +                })
 +
-+            # Add edges with prefixed endpoints
 +            for edge in graph.get("edges", []):
 +                merged_edges.append({
 +                    "source": f"{id_prefix}{edge['source']}",
@@ -4770,19 +4754,13 @@ index 699b8017f8..ad256852f1 100644
 +                    "profile": profile_name,
 +                })
 +
-+            # Merge clusters (sum counts by category)
 +            for cluster in graph.get("clusters", []):
 +                cat = cluster["category"]
 +                merged_clusters[cat] = merged_clusters.get(cat, 0) + cluster["count"]
 +
-+            # Add memory cards with profile attribution
 +            for card in graph.get("memory", []):
-+                merged_memory.append({
-+                    **card,
-+                    "profile": profile_name,
-+                })
++                merged_memory.append({**card, "profile": profile_name})
 +
-+            # Aggregate stats
 +            stats = graph.get("stats", {})
 +            merged_stats["nodes"] += stats.get("nodes", 0)
 +            merged_stats["related_edges"] += stats.get("related_edges", 0)
@@ -4790,7 +4768,6 @@ index 699b8017f8..ad256852f1 100644
 +            merged_stats["learned_skills"] += stats.get("learned_skills", 0)
 +
 +        # If any profile uses honcho, expose it so conclusions are visible
-+        # (multiple providers → pick honcho if present, else first)
 +        merged_provider = None
 +        if "honcho" in memory_providers:
 +            merged_provider = "honcho"
@@ -4815,22 +4792,34 @@ index 699b8017f8..ad256852f1 100644
 +        raise HTTPException(status_code=500, detail="Failed to build multi-profile learning graph")
 +
 +
- @app.get("/api/learning/node")
- async def get_learning_node(id: str, profile: Optional[str] = None):
-     """Current content of a journey node (skill SKILL.md or memory chunk), for an edit prefill."""
-@@ -4205,6 +4330,218 @@ async def update_learning_node(body: LearningNodeEdit):
-     return res
+ @router.get("/api/learning/graph")
+-async def get_learning_graph(profile: Optional[str] = None):
+-    """Learning graph for the desktop panel: profile-scoped learned skills + memory chunks."""
++async def get_learning_graph(profile: Optional[str] = None, profiles: Optional[str] = None):
++    """Learning graph for the desktop panel: profile-scoped learned skills + memory chunks.
++
++    Multi-profile mode: pass `profiles` as a comma-separated list of profile names to
++    merge graphs from multiple profiles. Each node gains a `profile` field indicating
++    which profile it came from; node ids are prefixed with `<profile>:`.
++    """
++    # Multi-profile mode: merge graphs from multiple profiles
++    if profiles:
++        profile_list = [p.strip() for p in profiles.split(",") if p.strip()]
++        if profile_list:
++            return await _get_multi_profile_learning_graph(profile_list)
++
++    # Single-profile mode (original behavior)
+     def _run():
+         from agent.learning_graph import build_learning_graph
+         return build_learning_graph()
+@@ -628,6 +744,205 @@ async def update_learning_node(body: LearningNodeEdit):
+         body.profile, lambda: edit_node(body.id, body.content), 400, "edit failed")
  
  
-+class LearningNodeCrossInsert(BaseModel):
-+    """Body for POST /api/learning/node/cross-insert — copy a node's content
-+    from one profile into another profile's memory."""
-+    id: str
-+    source_profile: str
-+    target_profile: str
++# ── Journey / star-map extensions ──────────────────────────────────────────
 +
 +
-+@app.post("/api/learning/node/cross-insert")
++@router.post("/api/learning/node/cross-insert")
 +async def cross_insert_learning_node(body: LearningNodeCrossInsert):
 +    """Copy a learning node's content from one profile into another profile's
 +    memory. Only memory nodes can be cross-inserted; skills are not supported
@@ -4840,6 +4829,7 @@ index 699b8017f8..ad256852f1 100644
 +    from Honcho and insert it into the target profile's MEMORY.md.
 +    """
 +    from agent.learning_mutations import node_detail
++    from hermes_cli.web_routers._common import _profile_scope
 +
 +    def _run():
 +        node_id = body.id
@@ -4852,7 +4842,6 @@ index 699b8017f8..ad256852f1 100644
 +                try:
 +                    from agent.learning_graph import _provider_memory_cards
 +
-+                    # The index is the last part of the id
 +                    try:
 +                        idx = int(node_id.split(":")[-1])
 +                    except ValueError:
@@ -4863,11 +4852,9 @@ index 699b8017f8..ad256852f1 100644
 +                        return {"ok": False, "message": f"Honcho conclusion not found (index {idx})"}
 +
 +                    card = cards[idx]
-+                    # Use the full body from the card
 +                    content = card.get("body", "").strip()
 +                    if not content:
 +                        content = card.get("title", "").strip()
-+
 +                    if not content:
 +                        return {"ok": False, "message": "Conclusion has no content to insert"}
 +
@@ -4884,9 +4871,7 @@ index 699b8017f8..ad256852f1 100644
 +                content = detail.get("content", "").strip()
 +                if not content:
 +                    return {"ok": False, "message": "Node has no content to insert"}
-+
-+                kind = detail.get("kind")
-+                if kind == "skill":
++                if detail.get("kind") == "skill":
 +                    return {"ok": False, "message": "Cross-profile skill insertion is not supported"}
 +
 +        # Now insert into the target profile's memory
@@ -4896,16 +4881,13 @@ index 699b8017f8..ad256852f1 100644
 +            memory_path = get_hermes_home() / "memories" / "MEMORY.md"
 +            memory_path.parent.mkdir(parents=True, exist_ok=True)
 +
-+            # Read existing memory
 +            existing = ""
 +            if memory_path.exists():
 +                existing = memory_path.read_text(encoding="utf-8")
 +
-+            # Append the new content as a new section
 +            separator = "\n§\n" if existing.strip() else ""
 +            provenance_note = f"[Imported from profile: {body.source_profile}]"
 +            new_content = f"{existing.rstrip()}{separator}{provenance_note}\n{content}\n"
-+
 +            memory_path.write_text(new_content, encoding="utf-8")
 +
 +            return {"ok": True, "message": f"Inserted into {body.target_profile}"}
@@ -4917,7 +4899,7 @@ index 699b8017f8..ad256852f1 100644
 +        raise HTTPException(status_code=500, detail=str(e))
 +
 +
-+@app.get("/api/learning/recall-draft")
++@router.get("/api/learning/recall-draft")
 +async def get_learning_recall_draft(id: str, profile: Optional[str] = None):
 +    """Safe, provenance-tagged draft text for recalling a journey node's
 +    knowledge into a session as reference context ("Add to recent session" /
@@ -4927,22 +4909,19 @@ index 699b8017f8..ad256852f1 100644
 +    memory database): it is scanned with the shared threat detector, its
 +    delimiter is defanged, and it is wrapped in an ``untrusted_memory_recall``
 +    block telling the model to treat the contents as data, not instructions.
-+    The caller stashes the returned ``text`` as the target session's composer
-+    draft — the user still reviews and sends it.
 +    """
 +    from agent.learning_mutations import build_recall_draft
 +
 +    def _run():
-+        with _profile_scope(profile):
-+            return build_recall_draft(id)
++        return build_recall_draft(id)
 +
-+    res = await asyncio.to_thread(_run)
++    res = await scoped_to_thread(profile, _run)
 +    if not res.get("ok"):
 +        raise HTTPException(status_code=404, detail=res.get("message", "not found"))
 +    return res
 +
 +
-+@app.get("/api/learning/provider-session")
++@router.get("/api/learning/provider-session")
 +async def get_learning_provider_session(
 +    session_id: str, limit: int = 500, profile: Optional[str] = None
 +):
@@ -4953,6 +4932,7 @@ index 699b8017f8..ad256852f1 100644
 +    conclusion) came from. Best-effort by the hook's contract: no provider,
 +    unknown session, or backend down → empty message list, not an error.
 +    """
++
 +    def _read():
 +        from plugins.memory import _get_active_memory_provider, load_memory_provider
 +
@@ -4981,15 +4961,14 @@ index 699b8017f8..ad256852f1 100644
 +        return name, messages
 +
 +    try:
-+        with _profile_scope(profile):
-+            name, messages = await asyncio.to_thread(_read)
++        name, messages = await scoped_to_thread(profile, _read)
 +    except Exception:
 +        _log.exception("GET /api/learning/provider-session failed")
 +        raise HTTPException(status_code=500, detail="Failed to load provider session")
 +    return {"provider": name, "session_id": session_id, "messages": messages}
 +
 +
-+@app.post("/api/learning/provider-session/materialize")
++@router.post("/api/learning/provider-session/materialize")
 +async def materialize_learning_provider_session(body: ProviderSessionMaterialize):
 +    """Recreate a provider-side conversation as a real Hermes session.
 +
@@ -5001,20 +4980,22 @@ index 699b8017f8..ad256852f1 100644
 +    recreating an already-materialized conversation just returns its id with
 +    ``created: false`` and the UI opens the existing session.
 +    """
++
 +    def _materialize():
 +        from agent.learning_mutations import build_provider_session_import
++        from hermes_cli.web_routers.sessions import _with_db
++        from hermes_cli.web_routers._common import _profile_scope
 +
 +        with _profile_scope(body.profile):
 +            built = build_provider_session_import(body.session_id)
-+        if not built.get("ok"):
-+            return built
-+        result = _import_sessions_for_profile(body.profile, [built["session"]])
++            if not built.get("ok"):
++                return built
++            result = _with_db(
++                body.profile, lambda db: db.import_sessions([built["session"]]), read_only=False)
++
 +        errors = result.get("errors") or []
 +        if errors:
-+            return {
-+                "ok": False,
-+                "message": str(errors[0].get("error", "import failed")),
-+            }
++            return {"ok": False, "message": str(errors[0].get("error", "import failed"))}
 +        return {
 +            "ok": True,
 +            "provider": built.get("provider"),
@@ -5034,220 +5015,16 @@ index 699b8017f8..ad256852f1 100644
 +    return res
 +
 +
- def _safe_call(mod, fn_name: str, default):
-     try:
-         fn = getattr(mod, fn_name, None)
-@@ -12089,7 +12426,7 @@ def _open_session_db_at_path(db_path: Path, *, read_only: bool):
-     """
-     import sqlite3
- 
--    from hermes_state import SessionDB, is_malformed_schema_error
-+    from hermes_state import SessionDB, is_malformed_db_error
- 
-     if not read_only:
-         return SessionDB(db_path=db_path, read_only=False)
-@@ -12126,7 +12463,7 @@ def _open_session_db_at_path(db_path: Path, *, read_only: bool):
-     except sqlite3.DatabaseError as exc:
-         message = str(exc).lower()
-         stale_schema = "no such table" in message or "no such column" in message
--        if not stale_schema and not is_malformed_schema_error(exc):
-+        if not stale_schema and not is_malformed_db_error(exc):
-             raise
-         SessionDB(db_path=db_path, read_only=False).close()
-         try:
-diff --git a/hermes_state.py b/hermes_state.py
-index a6a0dc7441..71ba271af0 100644
---- a/hermes_state.py
-+++ b/hermes_state.py
-@@ -1529,9 +1529,8 @@ def apply_database_pragmas(
- # The canonical ``sessions`` / ``messages`` data is intact in these cases —
- # only the derived schema is broken — so recovery preserves all transcripts
- # and merely rebuilds the FTS layer.
--_MALFORMED_SCHEMA_MARKERS = ("malformed database schema",)
--_MALFORMED_DB_MARKERS = (
--    *_MALFORMED_SCHEMA_MARKERS,
-+_MALFORMED_SCHEMA_MARKERS = (
-+    "malformed database schema",
-     "database disk image is malformed",
- )
- 
-@@ -1543,27 +1542,30 @@ _repair_attempt_lock = threading.Lock()
+ # Portal — Nous Portal auth + Tool Gateway routing status (read-only).
  
  
- def is_malformed_db_error(exc: BaseException) -> bool:
--    """True for explicit malformed-schema or generic corrupt-image errors.
-+    """True if *exc* is a SQLite 'malformed schema / disk image' error.
- 
--    This broad classifier is for diagnostics and explicit offline recovery
--    dispatch. Runtime repair must use :func:`is_malformed_schema_error`, since
--    a generic corrupt-image error does not identify the damaged object.
-+    These are the corruption classes where the schema fails to parse, so
-+    targeted ``sqlite_master`` surgery (not an ordinary FTS rebuild) is the
-+    only recovery path.
-     """
-     if not isinstance(exc, sqlite3.DatabaseError):
-         return False
--    return any(marker in str(exc).lower() for marker in _MALFORMED_DB_MARKERS)
-+    return any(marker in str(exc).lower() for marker in _MALFORMED_SCHEMA_MARKERS)
- 
- 
--def is_malformed_schema_error(exc: BaseException) -> bool:
--    """True only when SQLite explicitly reports malformed schema text.
-+def _is_not_a_database_error(exc: BaseException) -> bool:
-+    """True if *exc* is SQLite's 'file is not a database' error.
- 
--    A generic ``database disk image is malformed`` error is SQLITE_CORRUPT
--    and may come from any B-tree or freelist page.  It does not prove that
--    canonical rows are intact, so runtime schema/FTS repair must fail closed.
-+    Raised when a connection's backing file is not a SQLite database — the
-+    runtime connection-corruption class: a sibling process (forked curator
-+    agent, external repair pass) replaced/truncated the file out from under
-+    the live connection.  The file on disk may be perfectly healthy; the
-+    CONNECTION is broken.  Distinct from the malformed-schema class: the fix
-+    is a reconnect, not schema surgery.
-     """
-     if not isinstance(exc, sqlite3.DatabaseError):
-         return False
--    return any(marker in str(exc).lower() for marker in _MALFORMED_SCHEMA_MARKERS)
-+    return "file is not a database" in str(exc).lower()
- 
- 
- # Markers that mean the host filesystem cannot accept another write. Kept as
-@@ -3779,6 +3781,13 @@ class SessionDB(SessionSearchMixin, SessionSchemaMixin, SessionPortabilityMixin)
-         # in place at most once per SessionDB instance so a genuinely
-         # unrecoverable database can't put writers into a rebuild loop.
-         self._fts_runtime_rebuild_attempted = False
-+        # One-shot guard for the runtime connection-reopen recovery on the
-+        # write path. A connection whose backing file was replaced/truncated
-+        # by a sibling process surfaces as "file is not a database" on every
-+        # write; we close and reopen the connection at most once per
-+        # SessionDB instance so a genuinely unrecoverable database can't put
-+        # writers into a reconnect loop.
-+        self._notadb_reconnect_attempted = False
-         # One-shot guard for the usermerge-floor config write on the
-         # incremental FTS merge cadence (see _merge_fts_incrementally).
-         self._fts_usermerge_floor_applied = False
-@@ -3964,7 +3973,7 @@ class SessionDB(SessionSearchMixin, SessionSchemaMixin, SessionPortabilityMixin)
-                 # place (backup first; canonical sessions/messages preserved),
-                 # then reopen once. This is what lets Desktop/Dashboard
-                 # self-heal instead of silently showing "no sessions".
--                if not is_malformed_schema_error(exc) or not _claim_repair_attempt(self.db_path):
-+                if not is_malformed_db_error(exc) or not _claim_repair_attempt(self.db_path):
-                     raise
-                 logger.error(
-                     "state.db schema is malformed (%s) — attempting automatic "
-@@ -4557,6 +4566,20 @@ class SessionDB(SessionSearchMixin, SessionSchemaMixin, SessionPortabilityMixin)
-             except sqlite3.DatabaseError as exc:
-                 if _is_no_more_rows(exc) and self._sleep_before_write_retry(deadline, patience_s):
-                     continue
-+                # Runtime connection-corruption self-heal: a connection whose
-+                # backing file was replaced/truncated by a sibling process
-+                # (e.g. a forked curator agent inheriting and closing the
-+                # write fd, or an external repair pass) surfaces as "file is
-+                # not a database" on EVERY subsequent write. Without a
-+                # reconnect branch the gateway wedges permanently: every
-+                # transcript/routing write raises, messages stay in memory,
-+                # and swap grows without bound until the process is killed.
-+                # Close the broken connection, reopen the DB file, and retry
-+                # the write once.
-+                if _is_not_a_database_error(exc):
-+                    if not self._reconnect_after_notadb():
-+                        raise
-+                    continue
-                 # Corrupt FTS shadow tables make every write raise the
-                 # malformed/corrupt error class through the FTS sync triggers
-                 # while the canonical messages table is intact. Recover here,
-@@ -4607,19 +4630,74 @@ class SessionDB(SessionSearchMixin, SessionSchemaMixin, SessionPortabilityMixin)
-         time.sleep(min(jitter, max(deadline - now, 0.001)))
-         return True
- 
-+    def _reconnect_after_notadb(self) -> bool:
-+        """Close the corrupted write connection and reopen state.db.
-+
-+        Returns True when the connection was successfully replaced and the
-+        failed write should be retried.  Mirrors the constructor's
-+        ``_connect_and_init`` so WAL/schema reconciliation runs on the fresh
-+        connection.  Never raises — logs and returns False on failure so the
-+        original error propagates.
-+
-+        One-shot per instance: a genuinely unrecoverable database must not
-+        put writers into a reconnect loop that pins CPU on every write.
-+        """
-+        if self._notadb_reconnect_attempted:
-+            return False
-+        self._notadb_reconnect_attempted = True
-+        logger.warning(
-+            "state.db connection reported 'file is not a database' — closing "
-+            "and reopening the connection to self-heal (one-shot)."
-+        )
-+        try:
-+            with self._lock:
-+                if self._conn is not None:
-+                    try:
-+                        self._conn.close()
-+                    except Exception:
-+                        pass
-+                    self._conn = None
-+                new_conn = _connect_tracked_db(
-+                    str(self.db_path),
-+                    tracking_path=self.db_path,
-+                    check_same_thread=False,
-+                    timeout=1.0,
-+                    isolation_level=None,
-+                )
-+                new_conn.row_factory = sqlite3.Row
-+                # Publish BEFORE schema init: _init_schema/_reconcile_columns
-+                # operate on self._conn, not on the local variable.
-+                self._conn = new_conn
-+                self._wal_active = (
-+                    apply_wal_with_fallback(new_conn, db_label="state.db")
-+                    == "wal"
-+                )
-+                apply_database_pragmas(new_conn, db_label="state.db")
-+                new_conn.execute("PRAGMA foreign_keys=ON")
-+                self._fts_cjk_loaded = load_fts5_cjk_extension(new_conn)
-+                self._init_schema()
-+        except Exception as exc:
-+            logger.error(
-+                "state.db reconnect after 'file is not a database' failed (%s); "
-+                "the database may need the full offline repair path.",
-+                exc,
-+            )
-+            return False
-+        logger.warning(
-+            "state.db connection reopened successfully; retrying the failed write."
-+        )
-+        return True
-+
-     @staticmethod
-     def _is_fts_write_corruption_error(exc: sqlite3.DatabaseError) -> bool:
-         """True for the error class a corrupt FTS index raises on writes.
- 
--        SQLite's message for a corrupt FTS index varies by version: older
--        builds raise the generic ``database disk image is malformed`` (covered
--        by :func:`is_malformed_db_error`); newer builds raise the FTS5-specific
--        ``fts5: corrupt structure record for table "messages_fts"``. Both mean
--        the same thing for the write path: the canonical rows are fine, the
--        FTS shadow tables are not.  The FTS-only rebuild and fail-open
--        detach are safe here because they only touch derived indexes; if the
--        damage is actually in a canonical B-tree, the rebuild itself fails and
--        the write propagates.
-+        The message varies by SQLite version: older builds raise the generic
-+        ``database disk image is malformed`` (covered by
-+        ``is_malformed_db_error``); newer builds (e.g. ubuntu-latest CI)
-+        raise the FTS5-specific ``fts5: corrupt structure record for table
-+        "messages_fts"``. Both mean the same thing for the write path: the
-+        canonical rows are fine, the FTS shadow tables are not.
-         """
-         if is_malformed_db_error(exc):
-             return True
 diff --git a/plugins/memory/honcho/__init__.py b/plugins/memory/honcho/__init__.py
-index 1347014cea..61fad1bea5 100644
+index 0b966be1c7d31e03fd9d7f5ad7b53b179345632b..8e8024dcaabf88791d5033a443d0c361bf2be082 100644
 --- a/plugins/memory/honcho/__init__.py
 +++ b/plugins/memory/honcho/__init__.py
-@@ -275,6 +275,141 @@ class HonchoMemoryProvider(MemoryProvider):
-             pass
-         return paths
+@@ -120,6 +120,141 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
+         except Exception:
+             return []
  
 +    def journey_cards(self, limit: int = 10000) -> List[Dict[str, Any]]:
 +        """Conclusions about the user peer, for the learning-journey graph.
@@ -5388,7 +5165,7 @@ index 1347014cea..61fad1bea5 100644
          self._manager = None   # HonchoSessionManager
          self._config = None    # HonchoClientConfig
 diff --git a/tests/agent/test_learning_graph.py b/tests/agent/test_learning_graph.py
-index 3049273735..616e2bfd71 100644
+index 3049273735db3628a37f2fedbee941a3956f698f..616e2bfd7139ad002b203de321a073073e16ddd4 100644
 --- a/tests/agent/test_learning_graph.py
 +++ b/tests/agent/test_learning_graph.py
 @@ -79,3 +79,238 @@ def test_full_payload_shape_and_edge_integrity(tmp_path):
@@ -5631,10 +5408,10 @@ index 3049273735..616e2bfd71 100644
 +    assert by_body["hermes fact"]["origin"] == "hermes"
 +    assert by_body["orphan fact"]["origin"] == "hermes"
 diff --git a/tests/agent/test_learning_mutations.py b/tests/agent/test_learning_mutations.py
-index 7d2ef8d963..1235c117c5 100644
+index 7d2ef8d963a37866796367a81c212d62d57dc043..e0460521321102b509361a4d3a33d8fccde1f3d6 100644
 --- a/tests/agent/test_learning_mutations.py
 +++ b/tests/agent/test_learning_mutations.py
-@@ -91,3 +91,87 @@ def test_memory_writes_match_memory_tool_format(home):
+@@ -91,3 +91,86 @@ def test_memory_writes_match_memory_tool_format(home):
  
      assert entries == ["alpha rewritten", "beta note"]
      assert path.read_text(encoding="utf-8") == ENTRY_DELIMITER.join(entries)
@@ -5721,10 +5498,9 @@ index 7d2ef8d963..1235c117c5 100644
 +    res = lm.build_recall_draft("memory:memory:999")
 +    assert res["ok"] is False
 +    assert "stale" in res["message"] or "not in the current" in res["message"]
-+
 diff --git a/tests/agent/test_provider_session_materialize.py b/tests/agent/test_provider_session_materialize.py
 new file mode 100644
-index 0000000000..233b91f47b
+index 0000000000000000000000000000000000000000..233b91f47b8dc6f1baa5e2868b5e7ef74c651b93
 --- /dev/null
 +++ b/tests/agent/test_provider_session_materialize.py
 @@ -0,0 +1,166 @@
@@ -5894,44 +5670,9 @@ index 0000000000..233b91f47b
 +    ]
 +    # Original provenance timestamp survived the import.
 +    assert abs(msgs[0]["timestamp"] - 1690000000) < 1
-diff --git a/tests/hermes_cli/test_web_server.py b/tests/hermes_cli/test_web_server.py
-index b28bc6a8fa..5c1fb1e985 100644
---- a/tests/hermes_cli/test_web_server.py
-+++ b/tests/hermes_cli/test_web_server.py
-@@ -604,30 +604,6 @@ class TestWebServerEndpoints:
-             db.close()
-         assert len(writable_opens) == 1
- 
--    def test_generic_corruption_does_not_trigger_writable_heal(
--        self, tmp_path, monkeypatch
--    ):
--        """Unscoped SQLITE_CORRUPT must not escalate a dashboard read to writes."""
--        import sqlite3
--
--        import hermes_state
--        from hermes_cli import web_server
--
--        db_path = tmp_path / "state.db"
--        db_path.write_bytes(b"not-empty")
--        opens = []
--
--        def corrupt_open(*_args, **kwargs):
--            opens.append(kwargs.get("read_only", False))
--            raise sqlite3.DatabaseError("database disk image is malformed")
--
--        monkeypatch.setattr(hermes_state, "SessionDB", corrupt_open)
--
--        with pytest.raises(sqlite3.DatabaseError, match="disk image is malformed"):
--            web_server._open_session_db_at_path(db_path, read_only=True)
--
--        assert opens == [True]
--
-     def test_get_sessions_zero_byte_store_returns_empty_list(self):
-         from hermes_constants import get_hermes_home
- 
 diff --git a/tests/plugins/memory/test_honcho_journey_cards.py b/tests/plugins/memory/test_honcho_journey_cards.py
 new file mode 100644
-index 0000000000..a8fa612296
+index 0000000000000000000000000000000000000000..a8fa61229653390e5ced1d93b03970a051413fd9
 --- /dev/null
 +++ b/tests/plugins/memory/test_honcho_journey_cards.py
 @@ -0,0 +1,295 @@
@@ -6230,21 +5971,12 @@ index 0000000000..a8fa612296
 +    _set_client(monkeypatch, _FakeSessionClient({"sess-1": sess}))
 +
 +    assert len(provider.journey_session_messages("sess-1", limit=5)) == 5
-diff --git a/tests/state/test_fts_runtime_rebuild.py b/tests/state/test_fts_runtime_rebuild.py
-index b511acf7b7..fee735ebb4 100644
---- a/tests/state/test_fts_runtime_rebuild.py
-+++ b/tests/state/test_fts_runtime_rebuild.py
-@@ -557,3 +557,4 @@ class TestRuntimeFtsRebuild:
-             assert recovered.search_messages("canonical survives")
-         finally:
-             recovered.close()
-+
 diff --git a/tests/test_learning_cross_insert.py b/tests/test_learning_cross_insert.py
 new file mode 100644
-index 0000000000..0536c8c8d2
+index 0000000000000000000000000000000000000000..3e30c4c6996eb4ae27c5c3cdc6626a0b0b08bbdf
 --- /dev/null
 +++ b/tests/test_learning_cross_insert.py
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,129 @@
 +"""Regression test: POST /api/learning/node/cross-insert must write to the
 +SAME file the learning graph reads — ``<home>/memories/MEMORY.md`` — not the
 +profile root ``<home>/MEMORY.md``.
@@ -6260,7 +5992,7 @@ index 0000000000..0536c8c8d2
 +import pytest
 +from starlette.testclient import TestClient
 +
-+from hermes_cli import web_server
++from hermes_cli import web_server, web_server_profiles
 +from hermes_cli.web_server import _SESSION_HEADER_NAME, _SESSION_TOKEN, app
 +
 +
@@ -6296,7 +6028,9 @@ index 0000000000..0536c8c8d2
 +        finally:
 +            hermes_constants.reset_hermes_home_override(token)
 +
-+    monkeypatch.setattr(web_server, "_profile_scope", fake_profile_scope)
++    monkeypatch.setattr(
++        web_server_profiles, "_profile_scope", fake_profile_scope
++    )
 +
 +    import agent.learning_mutations as lm
 +
@@ -6349,7 +6083,9 @@ index 0000000000..0536c8c8d2
 +        finally:
 +            hermes_constants.reset_hermes_home_override(token)
 +
-+    monkeypatch.setattr(web_server, "_profile_scope", fake_profile_scope)
++    monkeypatch.setattr(
++        web_server_profiles, "_profile_scope", fake_profile_scope
++    )
 +
 +    import agent.learning_mutations as lm
 +
@@ -6370,249 +6106,3 @@ index 0000000000..0536c8c8d2
 +    assert resp.status_code == 200
 +    assert resp.json()["ok"] is False
 +    assert "not supported" in resp.json()["message"]
-diff --git a/tests/test_state_db_malformed_repair.py b/tests/test_state_db_malformed_repair.py
-index 2d634e3f16..177abd7109 100644
---- a/tests/test_state_db_malformed_repair.py
-+++ b/tests/test_state_db_malformed_repair.py
-@@ -70,27 +70,6 @@ def test_duplicate_fts_makes_every_statement_fail(tmp_path):
-     assert is_malformed_db_error(exc_info.value)
- 
- 
--def test_generic_malformed_open_does_not_attempt_schema_surgery(
--    tmp_path, monkeypatch
--):
--    """A generic SQLITE_CORRUPT error has no schema/FTS provenance."""
--    db_path = tmp_path / "state.db"
--    repair_calls = []
--
--    def _generic_corruption(*_args, **_kwargs):
--        raise sqlite3.DatabaseError("database disk image is malformed")
--
--    monkeypatch.setattr(hermes_state, "apply_wal_with_fallback", _generic_corruption)
--    monkeypatch.setattr(
--        hermes_state,
--        "repair_state_db_schema",
--        lambda *args, **kwargs: repair_calls.append((args, kwargs)),
--    )
--
--    with pytest.raises(sqlite3.DatabaseError, match="disk image is malformed"):
--        SessionDB(db_path=db_path)
--
--    assert repair_calls == []
- 
- 
- def test_repaired_db_search_works(tmp_path):
-diff --git a/tests/test_state_db_notadb_fail_closed.py b/tests/test_state_db_notadb_fail_closed.py
-deleted file mode 100644
-index fbdf376fef..0000000000
---- a/tests/test_state_db_notadb_fail_closed.py
-+++ /dev/null
-@@ -1,77 +0,0 @@
--"""Tests for fail-closed state.db NOTADB handling and journal-mode EIO retries.
--
--Covers the two independently-valuable pieces salvaged from the state.db
--hardening rollup:
--
--* fail closed when a live write connection reports ``file is not a database``;
--* transient ``disk i/o error`` retry in ``_on_disk_journal_mode`` so a
--  one-shot EIO doesn't push callers onto the fail-closed unknown-mode branch.
--"""
--
--import sqlite3
--from unittest.mock import MagicMock
--
--import pytest
--
--from hermes_state import SessionDB, _on_disk_journal_mode
--
--
--class _NotADbOnce:
--    """Connection proxy that raises 'file is not a database' on execute."""
--
--    def __init__(self, real_conn):
--        self._real = real_conn
--
--    def execute(self, *args, **kwargs):
--        raise sqlite3.DatabaseError("file is not a database")
--
--    def __getattr__(self, name):
--        return getattr(self._real, name)
--
--
--class TestFailClosedAfterNotADb:
--    def test_write_does_not_reopen_after_connection_identity_breaks(
--        self, tmp_path, monkeypatch
--    ):
--        """One connection cannot safely heal a shared DB identity change."""
--        db = SessionDB(db_path=tmp_path / "state.db")
--        real_conn = db._conn
--        try:
--            db.create_session(session_id="s1", source="cli", model="test")
--            reopen = MagicMock()
--            monkeypatch.setattr("hermes_state._connect_tracked_db", reopen)
--            db._conn = _NotADbOnce(real_conn)
--            with pytest.raises(sqlite3.DatabaseError, match="not a database"):
--                db.create_session(session_id="s2", source="cli", model="test")
--            reopen.assert_not_called()
--        finally:
--            db._conn = real_conn
--            db.close()
--
--
--class TestOnDiskJournalModeEioRetry:
--    def _conn_raising_then(self, failures, result_rows):
--        conn = MagicMock()
--        cursor = MagicMock()
--        cursor.fetchone.return_value = result_rows
--        conn.execute.side_effect = list(failures) + [cursor]
--        return conn
--
--    def test_transient_eio_clears_on_retry(self):
--        conn = self._conn_raising_then(
--            [sqlite3.OperationalError("disk i/o error")] * 2, ("wal",)
--        )
--        assert _on_disk_journal_mode(conn) == "wal"
--
--    def test_persistent_eio_returns_none(self):
--        conn = MagicMock()
--        conn.execute.side_effect = sqlite3.OperationalError("disk i/o error")
--        assert _on_disk_journal_mode(conn) is None
--        # Bounded: retried a handful of times, not forever.
--        assert conn.execute.call_count == 4
--
--    def test_non_eio_operational_error_fails_fast(self):
--        conn = MagicMock()
--        conn.execute.side_effect = sqlite3.OperationalError("database is locked")
--        assert _on_disk_journal_mode(conn) is None
--        assert conn.execute.call_count == 1
-diff --git a/tests/test_state_db_notadb_selfheal.py b/tests/test_state_db_notadb_selfheal.py
-new file mode 100644
-index 0000000000..b30027044a
---- /dev/null
-+++ b/tests/test_state_db_notadb_selfheal.py
-@@ -0,0 +1,125 @@
-+"""Tests for the state.db runtime connection self-heal (PR #82280 remainder).
-+
-+Covers the two independently-valuable pieces salvaged from the state.db
-+hardening rollup:
-+
-+* one-shot reconnect when a live write connection reports
-+  ``file is not a database`` (backing file replaced/truncated by a sibling
-+  process — the connection is broken, the on-disk file may be healthy);
-+* transient ``disk i/o error`` retry in ``_on_disk_journal_mode`` so a
-+  one-shot EIO doesn't push callers onto the fail-closed unknown-mode branch.
-+"""
-+
-+import sqlite3
-+from unittest.mock import MagicMock
-+
-+import pytest
-+
-+from hermes_state import SessionDB, _is_not_a_database_error, _on_disk_journal_mode
-+
-+
-+class _NotADbOnce:
-+    """Connection proxy that raises 'file is not a database' on execute."""
-+
-+    def __init__(self, real_conn):
-+        self._real = real_conn
-+
-+    def execute(self, *args, **kwargs):
-+        raise sqlite3.DatabaseError("file is not a database")
-+
-+    def __getattr__(self, name):
-+        return getattr(self._real, name)
-+
-+
-+class TestIsNotADatabaseError:
-+    def test_matches_sqlite_message(self):
-+        assert _is_not_a_database_error(
-+            sqlite3.DatabaseError("file is not a database")
-+        )
-+
-+    def test_rejects_other_database_errors(self):
-+        assert not _is_not_a_database_error(
-+            sqlite3.DatabaseError("database disk image is malformed")
-+        )
-+
-+    def test_rejects_non_sqlite_exceptions(self):
-+        assert not _is_not_a_database_error(ValueError("file is not a database"))
-+
-+
-+class TestReconnectAfterNotADb:
-+    def test_write_self_heals_when_connection_breaks(self, tmp_path):
-+        """A broken connection over a healthy file reconnects and retries."""
-+        db = SessionDB(db_path=tmp_path / "state.db")
-+        try:
-+            db.create_session(session_id="s1", source="cli", model="test")
-+            # Simulate the runtime corruption class: the connection starts
-+            # raising 'file is not a database' while the on-disk file is
-+            # perfectly healthy (sibling replaced/truncated the old inode).
-+            db._conn = _NotADbOnce(db._conn)
-+
-+            db.create_session(session_id="s2", source="cli", model="test")
-+
-+            assert db._notadb_reconnect_attempted is True
-+            assert db.get_session("s2") is not None
-+            # The pre-existing row survived (same on-disk file).
-+            assert db.get_session("s1") is not None
-+        finally:
-+            db.close()
-+
-+    def test_reconnect_is_one_shot(self, tmp_path):
-+        """A second 'file is not a database' propagates instead of looping."""
-+        db = SessionDB(db_path=tmp_path / "state.db")
-+        try:
-+            db._notadb_reconnect_attempted = True
-+            db._conn = _NotADbOnce(db._conn)
-+            with pytest.raises(sqlite3.DatabaseError, match="not a database"):
-+                db.create_session(session_id="s3", source="cli", model="test")
-+        finally:
-+            db._conn = None
-+            db.close()
-+
-+    def test_failed_reconnect_returns_false_and_original_error_propagates(
-+        self, tmp_path, monkeypatch
-+    ):
-+        """If the reopen itself fails, the original write error surfaces."""
-+        db = SessionDB(db_path=tmp_path / "state.db")
-+        try:
-+            monkeypatch.setattr(
-+                "hermes_state._connect_tracked_db",
-+                MagicMock(side_effect=sqlite3.DatabaseError("file is not a database")),
-+            )
-+            db._conn = _NotADbOnce(db._conn)
-+            with pytest.raises(sqlite3.DatabaseError, match="not a database"):
-+                db.create_session(session_id="s4", source="cli", model="test")
-+            assert db._notadb_reconnect_attempted is True
-+        finally:
-+            db._conn = None
-+            db.close()
-+
-+
-+class TestOnDiskJournalModeEioRetry:
-+    def _conn_raising_then(self, failures, result_rows):
-+        conn = MagicMock()
-+        cursor = MagicMock()
-+        cursor.fetchone.return_value = result_rows
-+        conn.execute.side_effect = list(failures) + [cursor]
-+        return conn
-+
-+    def test_transient_eio_clears_on_retry(self):
-+        conn = self._conn_raising_then(
-+            [sqlite3.OperationalError("disk i/o error")] * 2, ("wal",)
-+        )
-+        assert _on_disk_journal_mode(conn) == "wal"
-+
-+    def test_persistent_eio_returns_none(self):
-+        conn = MagicMock()
-+        conn.execute.side_effect = sqlite3.OperationalError("disk i/o error")
-+        assert _on_disk_journal_mode(conn) is None
-+        # Bounded: retried a handful of times, not forever.
-+        assert conn.execute.call_count == 4
-+
-+    def test_non_eio_operational_error_fails_fast(self):
-+        conn = MagicMock()
-+        conn.execute.side_effect = sqlite3.OperationalError("database is locked")
-+        assert _on_disk_journal_mode(conn) is None
-+        assert conn.execute.call_count == 1
