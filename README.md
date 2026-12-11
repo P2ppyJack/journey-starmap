@@ -252,6 +252,10 @@ is not built or installed; see [`core-port/README.md`](core-port/README.md).
   open the app's own context menu next to the plugin's.
 - Multi-profile views are scoped by profile name. If two connections expose the same
   profile name, it resolves to the active gateway's backend.
+- Copying a memory into another profile calls two Hermes functions,
+  `agent.learning_mutations.memory_node_text` and `import_memory_entry`. Stock Hermes
+  releases up to v1.0.2 do not include them, and there the menu action reports that it
+  is not available.
 
 ## Screenshots
 
