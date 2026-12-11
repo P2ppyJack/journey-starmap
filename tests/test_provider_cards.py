@@ -628,6 +628,45 @@ def test_session_search_and_detail_call_the_hosts_handlers_as_this_hermes_define
     assert fastapi_placeholders(search_calls[0]) == {} and fastapi_placeholders(detail_calls[0]) == {}
 
 
+def test_cross_profile_insert_says_so_on_a_hermes_without_the_helpers(monkeypatch):
+    """``memory_node_text`` and ``import_memory_entry`` are not part of every Hermes; without them
+    the route answers with a plain refusal rather than an AttributeError and a traceback."""
+    from agent import learning_mutations
+
+    monkeypatch.delattr(learning_mutations, "memory_node_text", raising=False)
+    monkeypatch.delattr(learning_mutations, "import_memory_entry", raising=False)
+    module = load_backend()
+    body = module.CrossInsertBody(id="memory:memory:0:aaaa", source_profile="default", target_profile="work")
+
+    assert asyncio.run(module.cross_insert(body)) == {"ok": False, "message": module._CROSS_INSERT_UNAVAILABLE}
+
+
+def test_cross_profile_insert_uses_the_hosts_locked_write_where_hermes_has_it(monkeypatch):
+    import contextlib
+
+    from agent import learning_mutations
+
+    scopes: list[str] = []
+
+    @contextlib.contextmanager
+    def scope(profile):
+        scopes.append(profile)
+        yield
+
+    written: list[tuple[str, str]] = []
+    monkeypatch.setattr(learning_mutations, "memory_node_text",
+                        lambda node_id: {"ok": True, "content": "alice prefers rye bread"}, raising=False)
+    monkeypatch.setattr(learning_mutations, "import_memory_entry",
+                        lambda content, source: written.append((content, source)) or {"ok": True, "message": "Entry added."},
+                        raising=False)
+    module = load_backend()
+    monkeypatch.setattr(module, "_profile_scope", scope)
+    body = module.CrossInsertBody(id="memory:memory:0:aaaa", source_profile="default", target_profile="work")
+
+    assert asyncio.run(module.cross_insert(body)) == {"ok": True, "message": "Entry added."}
+    assert scopes == ["default", "work"], "read in the source profile, written in the target profile"
+    assert written == [("alice prefers rye bread", "default")]
+
 
 
 # --- which scopes are read ---------------------------------------------------

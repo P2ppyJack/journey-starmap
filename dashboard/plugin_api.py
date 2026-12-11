@@ -1205,9 +1205,16 @@ async def recall_draft(id: str, profile: str | None = None) -> dict[str, Any]:
         return _error(exc)
 
 
+_CROSS_INSERT_UNAVAILABLE = "copying a memory into another profile is not available on this Hermes build"
+
+
 @router.post("/node/cross-insert")
 async def cross_insert(body: CrossInsertBody) -> dict[str, Any]:
-    """Copy a memory node from ``source_profile`` into ``target_profile``'s MEMORY.md."""
+    """Copy a memory node from ``source_profile`` into ``target_profile``'s MEMORY.md.
+
+    The read and the locked, threat-scanned write are Hermes's own ``memory_node_text`` and
+    ``import_memory_entry``. A Hermes without them gets a plain refusal, not a traceback.
+    """
     from agent import learning_mutations
 
     source = body.source_profile.strip()
@@ -1218,6 +1225,8 @@ async def cross_insert(body: CrossInsertBody) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="source_profile and target_profile are required")
     if source == target:
         return {"ok": False, "message": "source and target profiles are the same"}
+    if not (hasattr(learning_mutations, "memory_node_text") and hasattr(learning_mutations, "import_memory_entry")):
+        return {"ok": False, "message": _CROSS_INSERT_UNAVAILABLE}
 
     def _run():
         with _profile_scope(source):
