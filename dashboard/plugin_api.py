@@ -24,6 +24,7 @@ import asyncio
 import contextlib
 import hashlib
 import importlib
+import inspect
 import json
 import logging
 import re
@@ -1315,22 +1316,28 @@ async def session_search(q: str = "", limit: int = 12, profile: str | None = Non
 
 
 @router.get("/sessions/recent")
-async def sessions_recent(limit: int = 5, profile: str | None = None) -> dict[str, Any]:
-    """Recent conversations, for the context menu's "Add to a session" list."""
+async def sessions_recent(request: Request, limit: int = 5, profile: str | None = None) -> Any:
+    """Recent conversations, for the context menu's "Add to a session" list.
+
+    Hermes's own list handler does the work. Since Hermes v1.0.0 it requires the request and answers
+    with its own ``Response`` (an ETag, and 304 for a matching ``If-None-Match``); before that it took
+    no request and returned the payload. Its answer is passed through unchanged either way.
+    """
     from hermes_cli.web_routers.sessions import get_sessions
 
-    safe_limit = max(0, min(int(limit or 5), 50))
-    return await asyncio.to_thread(
-        get_sessions,
-        limit=safe_limit,
-        offset=0,
-        min_messages=0,
-        archived="exclude",
-        order="recent",
-        source=None,
-        sources=None,
-        exclude_sources="cron",
-        cwd_prefix=None,
-        full=False,
-        profile=profile,
-    )
+    arguments: dict[str, Any] = {
+        "limit": max(0, min(int(limit or 5), 50)),
+        "offset": 0,
+        "min_messages": 0,
+        "archived": "exclude",
+        "order": "recent",
+        "source": None,
+        "sources": None,
+        "exclude_sources": "cron",
+        "cwd_prefix": None,
+        "full": False,
+        "profile": profile,
+    }
+    if "request" in inspect.signature(get_sessions).parameters:
+        arguments["request"] = request
+    return await asyncio.to_thread(get_sessions, **arguments)
