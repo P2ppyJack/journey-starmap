@@ -775,6 +775,32 @@ def _provider_card_for(node_id: str, payload: dict[str, Any]) -> dict[str, Any] 
     return None
 
 
+_scan_unavailable_logged = False
+
+
+def _scan_recalled_text(body: str) -> list[str]:
+    """Pattern ids Hermes's strict threat scan flags in a recalled body.
+
+    The detector moved from ``tools.threat_patterns`` to ``approval.threat_patterns`` in Hermes
+    v0.23.6. The scan is advisory (the body is quarantined either way), so a Hermes with neither
+    module yields no findings; that is logged once instead of passing silently.
+    """
+    global _scan_unavailable_logged
+    try:
+        try:
+            from approval.threat_patterns import scan_for_threats
+        except ImportError:
+            from tools.threat_patterns import scan_for_threats
+
+        return list(scan_for_threats(body, scope="strict"))
+    except Exception as exc:
+        if not _scan_unavailable_logged:
+            _scan_unavailable_logged = True
+            logger.warning("journey-starmap: recalled text is not threat-scanned on this Hermes (%s: %s)",
+                           type(exc).__name__, exc)
+        return []
+
+
 def _compose_recall_draft(meta: dict[str, Any], connected: list[dict[str, str]], *, max_body_chars: int) -> dict[str, Any]:
     """Compose the injection-hardened recall draft for an enriched graph node.
 
@@ -788,12 +814,7 @@ def _compose_recall_draft(meta: dict[str, Any], connected: list[dict[str, str]],
     if not body:
         return {"ok": False, "message": f"node '{node_id}' has no recallable content"}
 
-    try:
-        from tools.threat_patterns import scan_for_threats
-
-        findings = scan_for_threats(body, scope="strict")
-    except Exception:
-        findings = []
+    findings = _scan_recalled_text(body)
 
     truncated = False
     if max_body_chars and len(body) > max_body_chars:
