@@ -14,8 +14,8 @@ be rebased onto it.
 | | |
 |---|---|
 | Plugin id | `journey-starmap` |
-| Version | 1.0.0 |
-| Hermes | v0.23.3 or later (`requires_hermes: ">=0.23.3"`); tested on v0.23.3 and v0.23.4 |
+| Version | 1.0.1 |
+| Hermes | v0.23.3 or later (`requires_hermes: ">=0.23.3"`); tested on v0.23.3, v0.23.4 and v1.0.2 |
 | Needs | the Hermes Desktop app; Honcho is optional |
 | License | MIT |
 
@@ -56,7 +56,7 @@ It does not replace or change Hermes's built-in Journey view; the two coexist.
 
 ## Install
 
-On Hermes v0.23.4 (or v0.23.3):
+On Hermes v0.23.3 or later:
 
 ```bash
 hermes plugins install https://github.com/P2ppyJack/journey-starmap --enable
@@ -183,14 +183,16 @@ journey-starmap/
 
 ### Validation
 
-`hermes plugins validate` passes on v0.23.4 with two review notes, both deliberate:
+`hermes plugins validate` passes on v0.23.3, v0.23.4 and v1.0.2 with two review notes,
+both deliberate:
 
 - **Private core imports (catalog rule 9).** The backend calls Hermes's own
   learning-graph, session, profile and memory-provider functions, so the map matches
   what Hermes itself knows. Examples are `agent.learning_graph`,
-  `agent.learning_mutations` and `hermes_cli.web_routers.sessions`. These imports are
-  tested against v0.23.3 and v0.23.4. A future Hermes release could rename one, which
-  is why CI runs the test suite against stock Hermes releases.
+  `agent.learning_mutations` and `hermes_cli.web_routers.sessions`. A Hermes release
+  can move one of these or change its parameters, so the test suite reads every
+  imported name and every call against the Hermes checkout it runs in
+  (`tests/test_host_contract.py`), and CI runs it on stock v0.23.3, v0.23.4 and v1.0.2.
 - **`window.hermesDesktop` (catalog rule 8).** The plugin uses it once, optionally, to
   pause the map's animation while the window is minimized. The SDK has no
   window-state API. Without the bridge the plugin falls back to the standard
@@ -222,7 +224,7 @@ esbuild's file-path comments change.
 Backend tests run inside a Hermes checkout:
 
 ```bash
-git clone --depth 1 --branch v0.23.4 https://github.com/NousResearch/hermes-agent.git
+git clone --depth 1 --branch v1.0.2 https://github.com/NousResearch/hermes-agent.git
 cd hermes-agent && uv sync --frozen --python 3.14 --no-dev && uv pip install pytest
 PYTHONPATH=. .venv/bin/python -m pytest /path/to/journey-starmap/tests -q
 .venv/bin/hermes plugins validate /path/to/journey-starmap

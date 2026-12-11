@@ -40,7 +40,7 @@ from pydantic import BaseModel, Field
 logger = logging.getLogger(__name__)
 
 PLUGIN_ID = "journey-starmap"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 router = APIRouter()
 
