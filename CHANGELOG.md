@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.1
+
+Hermes v1.0.x support.
+
+- **"Add to a session" works on Hermes v1.0.0 and later.** Hermes v1.0.0 made the request a required argument of its session-list handler, so the plugin's `/sessions/recent` route answered 500 and the menu's session list stayed empty. The route now passes the request where Hermes takes one and returns Hermes's answer unchanged.
+- The recall draft imports Hermes's threat detector from its current module (`approval.threat_patterns` since v0.23.6) and falls back to the earlier one. A Hermes with neither is logged once; before, the scan was skipped without a trace wherever the old module name did not resolve.
+- Copying a memory into another profile answers "not available on this Hermes build" where Hermes does not provide the two functions the route calls, instead of an error with a traceback. See Known limits in the README.
+- New test `tests/test_host_contract.py`: every Hermes name the backend imports and every call it makes is read against the Hermes checkout under test (`tests/host_calls.py`, source only). A moved module, a new required argument, a dropped keyword or a FastAPI default left unset now fails the suite. The earlier tests stubbed those calls and passed on v1.0.x.
+- CI validates, tests and installs on stock Hermes v1.0.2 as well as v0.23.3 and v0.23.4.
+
 ## 1.0.0
 
 First release as a Hermes plugin. The feature from 0.4.0, packaged so that nothing in Hermes is patched.
