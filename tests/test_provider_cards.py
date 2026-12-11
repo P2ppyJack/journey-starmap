@@ -19,7 +19,9 @@ Run from a Hermes checkout (stock or with extra core features):
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
+import inspect
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -499,6 +501,88 @@ def test_router_exposes_the_full_plugin_surface():
         "/sessions/recent",
     ):
         assert path in paths, path
+
+
+# --- calls into Hermes's own dashboard handlers --------------------------------
+def spy_on_host_handler(monkeypatch, name: str, answer):
+    """Replace one of Hermes's session handlers with a recorder that keeps the handler's real
+    signature: a call this Hermes would reject raises here exactly as the real call would, and the
+    recorded arguments show every default the call left for the handler to fill."""
+    import hermes_cli.web_routers.sessions as host
+
+    real = getattr(host, name)
+    signature = inspect.signature(real)
+    calls: list[dict] = []
+
+    def record(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        calls.append(dict(bound.arguments))
+        return answer
+
+    if inspect.iscoroutinefunction(real):
+        async def spy(*args, **kwargs):
+            return record(*args, **kwargs)
+    else:
+        def spy(*args, **kwargs):
+            return record(*args, **kwargs)
+
+    spy.__signature__ = signature
+    monkeypatch.setattr(host, name, spy)
+    return calls
+
+
+def fastapi_placeholders(arguments: dict) -> dict:
+    """Arguments still holding a FastAPI ``Query(...)``-style object: a route handler called as a
+    plain function receives the parameter OBJECT for every such default it is not given."""
+    from fastapi import params
+
+    return {name: value for name, value in arguments.items() if isinstance(value, (params.Param, params.Depends))}
+
+
+def test_recent_sessions_gives_the_hosts_list_handler_what_it_requires(monkeypatch):
+    """Hermes v1.0.0 made the request a required argument of its session list and returns its own
+    response object; older releases take no request. The route must suit the Hermes it runs in."""
+    module = load_backend()
+    answer = object()
+    calls = spy_on_host_handler(monkeypatch, "get_sessions", answer)
+    request = object()
+
+    result = asyncio.run(module.sessions_recent(request=request, limit=3, profile=None))
+
+    assert result is answer, "the host's answer is passed through unchanged"
+    (arguments,) = calls
+    assert arguments["limit"] == 3
+    assert arguments["order"] == "recent"
+    assert arguments["exclude_sources"] == "cron"
+    assert arguments.get("request", request) is request
+    assert fastapi_placeholders(arguments) == {}
+
+
+def test_recent_sessions_limit_is_clamped(monkeypatch):
+    module = load_backend()
+    calls = spy_on_host_handler(monkeypatch, "get_sessions", {})
+
+    asyncio.run(module.sessions_recent(request=object(), limit=5000, profile="work"))
+    asyncio.run(module.sessions_recent(request=object(), limit=0, profile=None))
+
+    assert [call["limit"] for call in calls] == [50, 5]
+    assert calls[0]["profile"] == "work"
+
+
+def test_session_search_and_detail_call_the_hosts_handlers_as_this_hermes_defines_them(monkeypatch):
+    module = load_backend()
+    found, detail = object(), object()
+    search_calls = spy_on_host_handler(monkeypatch, "search_sessions", found)
+    detail_calls = spy_on_host_handler(monkeypatch, "get_session_detail", detail)
+
+    assert asyncio.run(module.session_search(q="rye", limit=4, profile="work")) is found
+    assert asyncio.run(module.session_detail("20260101_000000_aaaaaa", profile=None)) is detail
+
+    assert (search_calls[0]["q"], search_calls[0]["limit"], search_calls[0]["profile"]) == ("rye", 4, "work")
+    assert detail_calls[0]["session_id"] == "20260101_000000_aaaaaa"
+    assert fastapi_placeholders(search_calls[0]) == {} and fastapi_placeholders(detail_calls[0]) == {}
+
 
 
 
