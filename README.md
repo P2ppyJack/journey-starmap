@@ -65,7 +65,7 @@ Recall mode opens the map as a picker; "Insert into this chat" composes a fenced
 
 ### Multi-Agent Selector
 
-The agent selector in the upper-left merges several profiles' graphs into one map; each node keeps its source-profile badge.
+The agent selector in the upper-left merges several agents' graphs into one map; each node keeps its source-agent badge. It lists every agent on this machine as a checkbox. Agents your Desktop roster shows on **other machines** (SSH or remote connections) are listed too, disabled, with the reason: the map reads agent files on this machine only.
 
 ![multi-agent selector](docs/screenshots/12-multi-profile-selector.png)
 
@@ -320,8 +320,10 @@ is not built or installed; see [`core-port/README.md`](core-port/README.md).
   submenu primitive. Every action is present.
 - In the browser (webapp) build of Hermes Desktop, right-clicking a node can also
   open the app's own context menu next to the plugin's.
-- Multi-profile views are scoped by profile name. If two connections expose the same
-  profile name, it resolves to the active gateway's backend.
+- The agent selector maps agents on this machine only. Agents the Desktop roster
+  lists on other machines appear in the selector, disabled, with the reason; mapping
+  one would need that machine's own Hermes with this plugin. If two connections expose
+  the same agent name, it resolves to the active gateway's backend.
 - Copying a memory into another profile calls two Hermes functions,
   `agent.learning_mutations.memory_node_text` and `import_memory_entry`. Stock Hermes
   releases up to v1.0.2 do not include them, and there the menu action reports that it
@@ -331,7 +333,7 @@ is not built or installed; see [`core-port/README.md`](core-port/README.md).
 
 ## History
 
-**1.0.2** — adds a close button (X) to the plugin page and fixes the positioning of search/filter/profile controls for standalone plugin pages (they were previously positioned for a Panel wrapper that the plugin page doesn't use).
+**1.0.2** — adds a close button (X) to the plugin page and fixes the positioning of search/filter/agent controls for standalone plugin pages (they were previously positioned for a Panel wrapper that the plugin page doesn't use). The agent selector is now always shown and reads agents through the Desktop's own doors, listing agents on other machines with the reason they can't be mapped. "Bots" are now called "agents" throughout.
 
 **1.0.1** — first stable plugin release.
 

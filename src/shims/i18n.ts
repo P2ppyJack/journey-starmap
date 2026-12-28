@@ -99,6 +99,13 @@ export const EN = {
     profileAll: 'All agents',
     profileNone: 'No agents selected',
     profileCount: (n: number) => `${n} ${n === 1 ? 'agent' : 'agents'} selected`,
+    profileThisMachine: 'On this machine',
+    profileOtherMachines: 'On other machines',
+    profileRemoteReason: (machine: string) =>
+      `Runs on ${machine}. The map reads agents on this machine only; that machine needs its own Hermes with this plugin.`,
+    profileRemoteUnserved: (machine: string) => `Listed by ${machine}, but not running there.`,
+    profileRemoteFootnote:
+      'The map reads agents on this machine only. To map one of these, its machine needs its own Hermes with this plugin.',
     profileBadge: (name: string) => name,
     insertIntoProfile: (name: string) => `Insert into ${name}`,
     insertIntoAllSelected: 'Insert into all selected agents',

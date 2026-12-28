@@ -74,11 +74,12 @@ jobs:
         run: |
           node build.mjs
           git diff --exit-code -- desktop/plugin.js
-      - name: register(), scene smoke test and shipped-bundle eval
+      - name: register(), scene smoke test, shipped-bundle eval and agent roster
         run: |
           node build.mjs --register
           node build.mjs --smoke
           node tests/eval-bundle.mjs
+          node tests/roster.mjs
       - name: Bundle imports only the SDK and React
         run: |
           bad=$(grep -oE "from ['\"][^'\"]+['\"]" desktop/plugin.js | sort -u | grep -vE "['\"](@hermes/plugin-sdk|react|react/jsx-runtime)['\"]" || true)

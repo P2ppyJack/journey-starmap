@@ -62,10 +62,6 @@ async function getStarmapGraph(scope) {
   }
   return payload.graph;
 }
-async function getProfiles() {
-  const payload = await call("/profiles");
-  return Array.isArray(payload?.profiles) ? payload.profiles : [];
-}
 async function getStarmapGraphMultiProfile(profiles, scope) {
   const payload = await call(`/graph${qs({ profiles: profiles.join(",") })}`);
   if (!payload || payload.graph == null) {
@@ -177,21 +173,61 @@ function notifyError(error, fallbackMessage) {
 // src/store/profile.ts
 import { host as host2 } from "@hermes/plugin-sdk";
 var $profiles = atom([]);
+var $remoteAgents = atom([]);
 var $activeProfile = atom("default");
 var $activeGatewayProfile = atom("default");
+var ROSTER_TIMEOUT_MS = 8e3;
 function normalizeProfileKey(name) {
   return (name ?? "").trim() || "default";
 }
 function profileLabel(profile) {
-  return String(profile.label ?? profile.name ?? profile.key ?? "default");
+  return String(profile.label ?? profile.display_name ?? profile.name ?? profile.key ?? "default");
+}
+function withTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const timer2 = setTimeout(() => reject(new Error("timed out")), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer2);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer2);
+        reject(error);
+      }
+    );
+  });
+}
+async function readLocalProfiles() {
+  const request = host2.request;
+  if (typeof request !== "function") {
+    return [];
+  }
+  const result = await withTimeout(request("profiles.list", {}, ROSTER_TIMEOUT_MS), ROSTER_TIMEOUT_MS);
+  const rows = Array.isArray(result?.profiles) ? result.profiles : [];
+  return rows.filter((row) => row && typeof row.name === "string" && row.name.trim());
+}
+async function readRemoteAgents() {
+  const agents = host2.agents;
+  if (typeof agents !== "function") {
+    return [];
+  }
+  const roster = await withTimeout(agents(), ROSTER_TIMEOUT_MS);
+  const rows = Array.isArray(roster?.agents) ? roster.agents : [];
+  const active = String(host2.activeConnectionId?.() || roster?.primaryConnectionId || "local");
+  return rows.filter((row) => row && String(row.connectionId || "") !== active).map((row) => ({
+    connectionId: String(row.connectionId || ""),
+    connectionLabel: String(row.connectionLabel || row.connectionId || ""),
+    handle: String(row.handle || row.profile || ""),
+    profile: String(row.profile || "default"),
+    reachable: row.reachable
+  }));
 }
 async function refreshProfiles() {
-  try {
-    const list = await getProfiles();
-    $profiles.set(list);
-  } catch {
-    $profiles.set([]);
-  }
+  const [local, remote] = await Promise.allSettled([readLocalProfiles(), readRemoteAgents()]);
+  const localRows = local.status === "fulfilled" ? local.value : [];
+  $profiles.set(localRows.length ? localRows : [{ name: $activeProfile.get() }]);
+  $remoteAgents.set(remote.status === "fulfilled" ? remote.value : []);
 }
 function requestFreshSession() {
   try {
@@ -507,6 +543,11 @@ var EN = {
     profileAll: "All agents",
     profileNone: "No agents selected",
     profileCount: (n) => `${n} ${n === 1 ? "agent" : "agents"} selected`,
+    profileThisMachine: "On this machine",
+    profileOtherMachines: "On other machines",
+    profileRemoteReason: (machine) => `Runs on ${machine}. The map reads agents on this machine only; that machine needs its own Hermes with this plugin.`,
+    profileRemoteUnserved: (machine) => `Listed by ${machine}, but not running there.`,
+    profileRemoteFootnote: "The map reads agents on this machine only. To map one of these, its machine needs its own Hermes with this plugin.",
     profileBadge: (name) => name,
     insertIntoProfile: (name) => `Insert into ${name}`,
     insertIntoAllSelected: "Insert into all selected agents",
@@ -1440,12 +1481,19 @@ function shouldIgnorePlaybackHotkey(e, activeElement) {
 
 // src/app/starmap/profile-selector.tsx
 import { useEffect as useEffect5, useMemo as useMemo2, useState as useState5 } from "react";
-import { jsx as jsx6, jsxs as jsxs4 } from "react/jsx-runtime";
+import { Fragment as Fragment3, jsx as jsx6, jsxs as jsxs4 } from "react/jsx-runtime";
 function ProfileSelector({ activeProfile }) {
   const { t } = useI18n();
   const profiles = useStore($profiles);
+  const remoteAgents = useStore($remoteAgents);
   const selectedProfiles = useStore($starmapSelectedProfiles);
   const [open, setOpen] = useState5(false);
+  const handleOpenChange = (next) => {
+    setOpen(next);
+    if (next) {
+      void refreshProfiles();
+    }
+  };
   useEffect5(() => {
     if (profiles.length === 0) {
       void refreshProfiles();
@@ -1485,12 +1533,9 @@ function ProfileSelector({ activeProfile }) {
       }
     });
   };
-  if (profiles.length <= 1) {
-    return null;
-  }
   const selectedCount = selectedProfiles.length;
-  const label = selectedCount === 0 ? t.starmap.profileNone : selectedCount === profiles.length ? t.starmap.profileAll : t.starmap.profileCount(selectedCount);
-  return /* @__PURE__ */ jsxs4(Popover, { onOpenChange: setOpen, open, children: [
+  const label = selectedCount === 0 ? t.starmap.profileNone : selectedCount === profiles.length && remoteAgents.length === 0 ? t.starmap.profileAll : t.starmap.profileCount(selectedCount);
+  return /* @__PURE__ */ jsxs4(Popover, { onOpenChange: handleOpenChange, open, children: [
     /* @__PURE__ */ jsx6(Tip, { label: t.starmap.profileSelectorHint, children: /* @__PURE__ */ jsx6(PopoverTrigger, { asChild: true, children: /* @__PURE__ */ jsxs4(
       Button,
       {
@@ -1508,7 +1553,7 @@ function ProfileSelector({ activeProfile }) {
       PopoverContent,
       {
         align: "start",
-        className: "w-56 p-1",
+        className: "w-64 p-1",
         side: "bottom",
         sideOffset: 4,
         children: [
@@ -1536,34 +1581,55 @@ function ProfileSelector({ activeProfile }) {
               )
             ] })
           ] }),
-          /* @__PURE__ */ jsx6("div", { className: "max-h-64 overflow-y-auto", children: sortedProfiles.map((profile) => {
-            const key = normalizeProfileKey(profile.name);
-            const isSelected = selectedProfiles.includes(key);
-            const isActive = key === normalizeProfileKey(activeProfile);
-            return /* @__PURE__ */ jsxs4(
-              "button",
-              {
-                className: "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-(--ui-control-active-background)",
-                onClick: () => handleToggle(profile, !isSelected),
-                type: "button",
-                children: [
-                  /* @__PURE__ */ jsx6(
-                    "div",
-                    {
-                      className: `flex size-4 shrink-0 items-center justify-center rounded border ${isSelected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/30"}`,
-                      children: isSelected && /* @__PURE__ */ jsx6(Check, { className: "size-3" })
-                    }
-                  ),
-                  /* @__PURE__ */ jsxs4("span", { className: "min-w-0 flex-1 truncate", children: [
-                    profileLabel(profile),
-                    isActive && /* @__PURE__ */ jsx6("span", { className: "ml-1 text-[0.6rem] text-muted-foreground/70", children: "(current)" })
-                  ] }),
-                  profile.display_name && profile.display_name !== profile.name && /* @__PURE__ */ jsx6("span", { className: "shrink-0 text-[0.6rem] text-muted-foreground/50", children: profile.name })
-                ]
-              },
-              key
-            );
-          }) })
+          /* @__PURE__ */ jsxs4("div", { className: "max-h-72 overflow-y-auto", children: [
+            remoteAgents.length > 0 && /* @__PURE__ */ jsx6("div", { className: "px-2 pb-0.5 pt-1 text-[0.6rem] font-medium uppercase tracking-wide text-muted-foreground/60", children: t.starmap.profileThisMachine }),
+            sortedProfiles.map((profile) => {
+              const key = normalizeProfileKey(profile.name);
+              const isSelected = selectedProfiles.includes(key);
+              const isActive = key === normalizeProfileKey(activeProfile);
+              return /* @__PURE__ */ jsxs4(
+                "button",
+                {
+                  className: "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-(--ui-control-active-background)",
+                  onClick: () => handleToggle(profile, !isSelected),
+                  type: "button",
+                  children: [
+                    /* @__PURE__ */ jsx6(
+                      "div",
+                      {
+                        className: `flex size-4 shrink-0 items-center justify-center rounded border ${isSelected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/30"}`,
+                        children: isSelected && /* @__PURE__ */ jsx6(Check, { className: "size-3" })
+                      }
+                    ),
+                    /* @__PURE__ */ jsxs4("span", { className: "min-w-0 flex-1 truncate", children: [
+                      profileLabel(profile),
+                      isActive && /* @__PURE__ */ jsx6("span", { className: "ml-1 text-[0.6rem] text-muted-foreground/70", children: "(current)" })
+                    ] }),
+                    profile.display_name && profile.display_name !== profile.name && /* @__PURE__ */ jsx6("span", { className: "shrink-0 text-[0.6rem] text-muted-foreground/50", children: profile.name })
+                  ]
+                },
+                key
+              );
+            }),
+            remoteAgents.length > 0 && /* @__PURE__ */ jsxs4(Fragment3, { children: [
+              /* @__PURE__ */ jsx6("div", { className: "px-2 pb-0.5 pt-2 text-[0.6rem] font-medium uppercase tracking-wide text-muted-foreground/60", children: t.starmap.profileOtherMachines }),
+              remoteAgents.map((agent) => /* @__PURE__ */ jsxs4(
+                "div",
+                {
+                  "aria-disabled": "true",
+                  className: "flex w-full cursor-not-allowed items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground/60",
+                  title: agent.reachable === false ? t.starmap.profileRemoteUnserved(agent.connectionLabel) : t.starmap.profileRemoteReason(agent.connectionLabel),
+                  children: [
+                    /* @__PURE__ */ jsx6("div", { className: "flex size-4 shrink-0 items-center justify-center rounded border border-dashed border-muted-foreground/25" }),
+                    /* @__PURE__ */ jsx6("span", { className: "min-w-0 flex-1 truncate", children: agent.profile }),
+                    /* @__PURE__ */ jsx6("span", { className: "shrink-0 text-[0.6rem] text-muted-foreground/50", children: agent.connectionLabel })
+                  ]
+                },
+                `${agent.connectionId}/${agent.profile}`
+              )),
+              /* @__PURE__ */ jsx6("p", { className: "px-2 pb-1 pt-1.5 text-[0.6rem] leading-snug text-muted-foreground/60", children: t.starmap.profileRemoteFootnote })
+            ] })
+          ] })
         ]
       }
     )
@@ -2477,7 +2543,7 @@ function removeSavedSearch(target) {
 
 // src/app/starmap/search-sidebar.tsx
 import { useEffect as useEffect6, useMemo as useMemo3, useRef as useRef3, useState as useState6 } from "react";
-import { Fragment as Fragment3, jsx as jsx7, jsxs as jsxs5 } from "react/jsx-runtime";
+import { Fragment as Fragment4, jsx as jsx7, jsxs as jsxs5 } from "react/jsx-runtime";
 function fmtTs2(ts) {
   if (!ts) {
     return "";
@@ -2602,7 +2668,7 @@ function SearchSidebar({
         }
       ),
       dropdownOpen && (recents.length > 0 || saved.length > 0) ? /* @__PURE__ */ jsxs5("div", { className: "absolute inset-x-0 top-8 z-30 max-h-56 overflow-y-auto rounded-md border border-(--ui-stroke-secondary) bg-(--ui-bg-elevated) py-1 shadow-md", children: [
-        saved.length > 0 ? /* @__PURE__ */ jsxs5(Fragment3, { children: [
+        saved.length > 0 ? /* @__PURE__ */ jsxs5(Fragment4, { children: [
           /* @__PURE__ */ jsx7("div", { className: "px-2 py-0.5 text-[0.6rem] uppercase tracking-wide text-muted-foreground/70", children: t.starmap.searchSaved }),
           saved.map((s) => /* @__PURE__ */ jsxs5(
             "div",
@@ -2647,7 +2713,7 @@ function SearchSidebar({
             `saved:${s.query}:${s.kind}:${s.source}:${s.dateMode}:${s.from}:${s.to}:${s.year}:${s.month}`
           ))
         ] }) : null,
-        recents.length > 0 ? /* @__PURE__ */ jsxs5(Fragment3, { children: [
+        recents.length > 0 ? /* @__PURE__ */ jsxs5(Fragment4, { children: [
           /* @__PURE__ */ jsx7("div", { className: "px-2 py-0.5 text-[0.6rem] uppercase tracking-wide text-muted-foreground/70", children: t.starmap.searchRecent }),
           recents.map((h) => /* @__PURE__ */ jsx7(
             "button",
@@ -2723,7 +2789,7 @@ function SearchSidebar({
           ]
         }
       ),
-      filters.dateMode === "range" ? /* @__PURE__ */ jsxs5(Fragment3, { children: [
+      filters.dateMode === "range" ? /* @__PURE__ */ jsxs5(Fragment4, { children: [
         /* @__PURE__ */ jsx7(
           "input",
           {
@@ -2745,7 +2811,7 @@ function SearchSidebar({
             value: filters.to
           }
         )
-      ] }) : /* @__PURE__ */ jsxs5(Fragment3, { children: [
+      ] }) : /* @__PURE__ */ jsxs5(Fragment4, { children: [
         /* @__PURE__ */ jsxs5(
           "select",
           {
@@ -6125,7 +6191,7 @@ function StarMap({
 }
 
 // src/app/starmap/index.tsx
-import { Fragment as Fragment4, jsx as jsx11, jsxs as jsxs9 } from "react/jsx-runtime";
+import { Fragment as Fragment5, jsx as jsx11, jsxs as jsxs9 } from "react/jsx-runtime";
 var RECENT_SESSIONS = 5;
 function readCollapse() {
   try {
@@ -6191,7 +6257,7 @@ function StarmapView({ onClose }) {
   ] }) : !shown && loading ? /* @__PURE__ */ jsx11("div", { className: "flex h-full items-center justify-center", children: /* @__PURE__ */ jsx11("span", { className: "animate-pulse text-xs text-(--ui-text-tertiary)", children: "Loading the journey graph\u2026" }) }) : shown && shown.nodes.length === 0 && !imported ? /* @__PURE__ */ jsxs9("div", { className: "flex h-full flex-col items-center justify-center gap-2 px-6 text-center", children: [
     /* @__PURE__ */ jsx11("div", { className: "text-sm text-(--ui-text-secondary)", children: "Nothing learned yet" }),
     /* @__PURE__ */ jsx11("div", { className: "max-w-xl text-xs text-(--ui-text-tertiary)", children: "As Hermes builds skills and memories for your work, they appear here." })
-  ] }) : view.graph ? /* @__PURE__ */ jsxs9(Fragment4, { children: [
+  ] }) : view.graph ? /* @__PURE__ */ jsxs9(Fragment5, { children: [
     /* @__PURE__ */ jsx11(
       StarMap,
       {

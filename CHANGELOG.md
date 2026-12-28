@@ -6,6 +6,8 @@ Plugin page UI fixes.
 
 - **Close button (X) added** to the top-right corner of the star map page. The plugin page doesn't use Hermes's Panel wrapper (which provides a close button in the native view), so the plugin now renders its own.
 - **Button positioning fixed** for the search (🔍), filter (⚙️), and profile selector controls. They were previously positioned to stack below a Panel close button that doesn't exist in standalone plugin pages; now they're positioned at the top corners of the page where they're visible.
+- **Agent selector always shown.** It read profiles through `host.profiles.list()`, which the SDK does not provide, so it never had more than one row and hid itself. It now lists this gateway's agents through `host.request('profiles.list')` and the Desktop's union roster through `host.agents()`. Agents on other machines are listed disabled, with the reason: the map reads agent files on this machine only. A failed or stalled roster read keeps the active agent listed.
+- **Wording:** "bots" are now "agents" in the UI and documentation.
 - README updated with integrated screenshots and explanatory text for each feature.
 
 ## 1.0.1
