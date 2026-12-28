@@ -1,8 +1,9 @@
 // Profile state for the star map. The app's profile store is not a plugin door;
-// `host.state.profile` + `host.profiles.list()` are.
+// `host.state.profile` + the backend `/profiles` API are.
 import { host } from '@hermes/plugin-sdk'
 import { atom } from 'nanostores'
 
+import { getProfiles } from '@/hermes'
 import type { ProfileInfo } from '@/types/hermes'
 
 export const $profiles = atom<ProfileInfo[]>([])
@@ -20,9 +21,9 @@ export function profileLabel(profile: ProfileInfo): string {
 
 export async function refreshProfiles(): Promise<void> {
   try {
-    const result = await (host as any).profiles?.list?.()
-    const list = Array.isArray(result?.profiles) ? result.profiles : []
-    $profiles.set(list)
+    // Use the backend API to list profiles
+    const list = await getProfiles()
+    $profiles.set(list as ProfileInfo[])
   } catch {
     $profiles.set([])
   }

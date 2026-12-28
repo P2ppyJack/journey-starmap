@@ -62,6 +62,10 @@ async function getStarmapGraph(scope) {
   }
   return payload.graph;
 }
+async function getProfiles() {
+  const payload = await call("/profiles");
+  return Array.isArray(payload?.profiles) ? payload.profiles : [];
+}
 async function getStarmapGraphMultiProfile(profiles, scope) {
   const payload = await call(`/graph${qs({ profiles: profiles.join(",") })}`);
   if (!payload || payload.graph == null) {
@@ -183,8 +187,7 @@ function profileLabel(profile) {
 }
 async function refreshProfiles() {
   try {
-    const result = await host2.profiles?.list?.();
-    const list = Array.isArray(result?.profiles) ? result.profiles : [];
+    const list = await getProfiles();
     $profiles.set(list);
   } catch {
     $profiles.set([]);
@@ -498,18 +501,18 @@ var EN = {
     addToSession: "Add to a session",
     addToSessionDone: (title) => `Added to "${title}" \u2014 open it to review and send.`,
     recallFailed: "Could not load that memory to insert.",
-    // Multi-profile mode (bot memory consolidation)
-    profileSelector: "Select bots",
-    profileSelectorHint: "Check bots to include their memories and skills on this map.",
-    profileAll: "All bots",
-    profileNone: "No bots selected",
-    profileCount: (n) => `${n} ${n === 1 ? "bot" : "bots"} selected`,
+    // Multi-profile mode (agent memory consolidation)
+    profileSelector: "Select agents",
+    profileSelectorHint: "Check agents to include their memories and skills on this map.",
+    profileAll: "All agents",
+    profileNone: "No agents selected",
+    profileCount: (n) => `${n} ${n === 1 ? "agent" : "agents"} selected`,
     profileBadge: (name) => name,
     insertIntoProfile: (name) => `Insert into ${name}`,
-    insertIntoAllSelected: "Insert into all selected bots",
+    insertIntoAllSelected: "Insert into all selected agents",
     insertIntoProfileDone: (name) => `Inserted into ${name}'s memory.`,
-    insertIntoAllDone: (n) => `Inserted into ${n} ${n === 1 ? "bot" : "bots"}.`,
-    crossProfileInsertFailed: "Could not insert into that bot's memory."
+    insertIntoAllDone: (n) => `Inserted into ${n} ${n === 1 ? "agent" : "agents"}.`,
+    crossProfileInsertFailed: "Could not insert into that agent's memory."
   }
 };
 function useI18n() {
@@ -6232,7 +6235,7 @@ ${text}` : text;
         onImport: setImported,
         onInsertIntoProfile: async (node, targetProfile) => {
           if (!node.profile) {
-            notify({ kind: "warning", message: "Could not insert into that bot's memory." });
+            notify({ kind: "warning", message: "Could not insert into that agent's memory." });
             return;
           }
           try {
@@ -6242,10 +6245,10 @@ ${text}` : text;
               notify({ kind: "success", message: `Inserted into ${targetProfile}'s memory.` });
               void loadStarmapGraph(true);
             } else {
-              notify({ kind: "warning", message: result.message || "Could not insert into that bot's memory." });
+              notify({ kind: "warning", message: result.message || "Could not insert into that agent's memory." });
             }
           } catch {
-            notify({ kind: "warning", message: "Could not insert into that bot's memory." });
+            notify({ kind: "warning", message: "Could not insert into that agent's memory." });
           }
         },
         onOpenSession: (id, owner) => {

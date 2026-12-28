@@ -63,15 +63,15 @@ Recall mode opens the map as a picker; "Insert into this chat" composes a fenced
 ![recall menu](docs/screenshots/10-recall-menu.png)
 ![recall inserted](docs/screenshots/11-recall-inserted-composer.png)
 
-### Multi-Profile Selector
+### Multi-Agent Selector
 
-The bot selector in the upper-left merges several profiles' graphs into one map; each node keeps its source-profile badge.
+The agent selector in the upper-left merges several profiles' graphs into one map; each node keeps its source-profile badge.
 
-![multi-profile selector](docs/screenshots/12-multi-profile-selector.png)
+![multi-agent selector](docs/screenshots/12-multi-profile-selector.png)
 
-### Cross-Profile Insert
+### Cross-Agent Insert
 
-Right-click a **memory** or **conclusion** node in a merged multi-profile map → "Insert into &lt;bot&gt;" copies its content into that bot's `MEMORY.md` with an `[Imported from profile: …]` provenance note. (Skills are refused — they aren't a single value.)
+Right-click a **memory** or **conclusion** node in a merged multi-agent map → "Insert into &lt;agent&gt;" copies its content into that agent's `MEMORY.md` with an `[Imported from profile: …]` provenance note. (Skills are refused — they aren't a single value.)
 
 ![cross-profile insert](docs/screenshots/13-cross-profile-insert.png)
 
@@ -97,8 +97,8 @@ Right-click a **memory** or **conclusion** node in a merged multi-profile map �
   conversation about this…" seeds a new chat about a conclusion.
 - **Edit and delete** skills and file-memory cards through Hermes's own mutation
   functions. **Honcho conclusions are read-only here.**
-- **Multi-profile.** A profile selector merges several profiles onto one map, with a
-  profile badge per node. A memory can be copied into another profile.
+- **Multi-agent.** A profile selector merges several profiles onto one map, with a
+  profile badge per node. A memory can be copied into another agent.
 - **Honest loading.** The Honcho read has no card ceiling and a 30-second deadline.
   If it cannot finish, the map says *partial* instead of quietly showing fewer cards.
   Cards are cached for five minutes and refreshed in the background.

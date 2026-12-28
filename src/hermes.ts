@@ -66,6 +66,11 @@ export async function getStarmapGraph(scope?: ProfileScope): Promise<any> {
   return payload.graph
 }
 
+export async function getProfiles(): Promise<Array<{ display_name?: string; is_default?: boolean; label?: string; name: string }>> {
+  const payload = await call<{ ok: boolean; profiles: any[] }>('/profiles')
+  return Array.isArray(payload?.profiles) ? payload.profiles : []
+}
+
 export async function getStarmapGraphMultiProfile(profiles: string[], scope?: ProfileScope): Promise<any> {
   const payload = await call<StarmapGraphPayload>(`/graph${qs({ profiles: profiles.join(',') })}`)
 

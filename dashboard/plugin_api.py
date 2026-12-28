@@ -1089,6 +1089,29 @@ async def health() -> dict[str, Any]:
     }
 
 
+@router.get("/profiles")
+async def profiles_list() -> dict[str, Any]:
+    """List available profiles for the multi-agent selector."""
+    try:
+        from hermes_cli.profiles import list_profiles
+        profiles = await asyncio.to_thread(list_profiles)
+        return {
+            "ok": True,
+            "profiles": [
+                {
+                    "name": p.name,
+                    "label": p.label or p.name,
+                    "display_name": p.display_name or p.name,
+                    "is_default": p.is_default,
+                }
+                for p in profiles
+            ],
+        }
+    except Exception as exc:
+        logger.exception("GET /profiles failed")
+        return {"ok": False, "message": str(exc), "profiles": []}
+
+
 async def _payload_for_profile(profile: str | None) -> dict[str, Any]:
     if (profile or "").strip():
         return await _scoped_to_thread(profile, build_payload)

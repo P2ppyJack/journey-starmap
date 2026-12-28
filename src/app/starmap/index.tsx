@@ -168,7 +168,7 @@ export function StarmapView({ onClose }: { onClose: () => void }) {
             onImport={setImported}
             onInsertIntoProfile={async (node, targetProfile) => {
               if (!node.profile) {
-                notify({ kind: 'warning', message: "Could not insert into that bot's memory." })
+                notify({ kind: 'warning', message: "Could not insert into that agent's memory." })
 
                 return
               }
@@ -181,10 +181,10 @@ export function StarmapView({ onClose }: { onClose: () => void }) {
                   notify({ kind: 'success', message: `Inserted into ${targetProfile}'s memory.` })
                   void loadStarmapGraph(true)
                 } else {
-                  notify({ kind: 'warning', message: result.message || "Could not insert into that bot's memory." })
+                  notify({ kind: 'warning', message: result.message || "Could not insert into that agent's memory." })
                 }
               } catch {
-                notify({ kind: 'warning', message: "Could not insert into that bot's memory." })
+                notify({ kind: 'warning', message: "Could not insert into that agent's memory." })
               }
             }}
             onOpenSession={(id, owner) => {

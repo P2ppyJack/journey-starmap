@@ -15,7 +15,7 @@ interface ProfileSelectorProps {
   activeProfile: string
 }
 
-/** Checkbox selector for bots to include in the multi-profile star map.
+/** Checkbox selector for agents to include in the multi-profile star map.
  *  Lives in the upper-left corner of the starmap view. */
 export function ProfileSelector({ activeProfile }: ProfileSelectorProps) {
   const { t } = useI18n()

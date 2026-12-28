@@ -93,18 +93,18 @@ export const EN = {
     addToSession: 'Add to a session',
     addToSessionDone: (title: string) => `Added to "${title}" — open it to review and send.`,
     recallFailed: 'Could not load that memory to insert.',
-    // Multi-profile mode (bot memory consolidation)
-    profileSelector: 'Select bots',
-    profileSelectorHint: 'Check bots to include their memories and skills on this map.',
-    profileAll: 'All bots',
-    profileNone: 'No bots selected',
-    profileCount: (n: number) => `${n} ${n === 1 ? 'bot' : 'bots'} selected`,
+    // Multi-profile mode (agent memory consolidation)
+    profileSelector: 'Select agents',
+    profileSelectorHint: 'Check agents to include their memories and skills on this map.',
+    profileAll: 'All agents',
+    profileNone: 'No agents selected',
+    profileCount: (n: number) => `${n} ${n === 1 ? 'agent' : 'agents'} selected`,
     profileBadge: (name: string) => name,
     insertIntoProfile: (name: string) => `Insert into ${name}`,
-    insertIntoAllSelected: 'Insert into all selected bots',
+    insertIntoAllSelected: 'Insert into all selected agents',
     insertIntoProfileDone: (name: string) => `Inserted into ${name}'s memory.`,
-    insertIntoAllDone: (n: number) => `Inserted into ${n} ${n === 1 ? 'bot' : 'bots'}.`,
-    crossProfileInsertFailed: "Could not insert into that bot's memory."
+    insertIntoAllDone: (n: number) => `Inserted into ${n} ${n === 1 ? 'agent' : 'agents'}.`,
+    crossProfileInsertFailed: "Could not insert into that agent's memory."
   }
 } as const
 

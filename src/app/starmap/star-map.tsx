@@ -1304,7 +1304,7 @@ export function StarMap({
         <ShareControls imported={imported} onImport={importCode} onResetMap={onResetMap} shareCode={shareCode} />
       </div>
 
-      {/* Profile selector — top-left, for multi-bot memory consolidation. */}
+      {/* Profile selector — top-left, for multi-agent memory consolidation. */}
       <div className="pointer-events-auto absolute left-2 top-2 z-20 [-webkit-app-region:no-drag]">
         <ProfileSelector activeProfile={activeProfile} />
       </div>
