@@ -1,4 +1,4 @@
-# Journey star map — a Hermes Desktop plugin
+# Journey Star Map — a Hermes Desktop Plugin
 
 An interactive star map of what your Hermes agent has learned. It shows learned
 skills, `MEMORY.md` / `USER.md` cards and, when Honcho is your memory provider, every
@@ -9,15 +9,73 @@ conversation it came from, and put a memory into a chat as reviewed reference te
 It is a **plugin only**. Nothing in Hermes is patched, so a Hermes update never has to
 be rebased onto it.
 
-![The star map with demo data](docs/screenshots/02-star-map-overview.png)
-
 | | |
 |---|---|
 | Plugin id | `journey-starmap` |
-| Version | 1.0.1 |
+| Version | 1.0.2 |
 | Hermes | v0.23.3 or later (`requires_hermes: ">=0.23.3"`); tested on v0.23.3, v0.23.4 and v1.0.2 |
 | Needs | the Hermes Desktop app; Honcho is optional |
 | License | MIT |
+
+---
+
+## Screenshots
+
+Captures **02–13** were taken against a **fully synthetic sandbox** — invented skills, memories, provider conclusions, and corpus conversations (no real user data). The two multi-profile captures (**12–13**) only render with 2+ profiles selected, so they were shot in multi-profile mode framed tightly on the UI chrome — node labels are not legible and no memory content is shown.
+
+### The Star Map
+
+Skills (blue), file memories (orange), and provider **conclusions** (purple hexagons) on one canvas, with the timeline scrubber, legend, and share controls.
+
+![star map overview](docs/screenshots/02-star-map-overview.png)
+
+### Search Sidebar
+
+Full-text search across titles and bodies with type/source/date filters, recents, and saved searches.
+
+![search sidebar](docs/screenshots/03-search-sidebar.png)
+![search results](docs/screenshots/04-search-results.png)
+
+### Conclusion Filter
+
+`Type → conclusions` narrows the map to derived facts; the canvas chip shows the filtered subset with one-click Clear.
+
+![conclusions filter](docs/screenshots/05-filter-conclusions.png)
+
+### Node Context Menu
+
+One consolidated right-click surface: provenance, recall, add-to-session, start-a-conversation (conclusions), cross-profile insert, and the read-only provider note. Edit/delete appear only for Hermes-owned nodes.
+
+![context menu](docs/screenshots/06-node-context-menu.png)
+
+### Provenance Drill-Down
+
+"Where this came from…" finds matching Hermes sessions; provider-only knowledge (e.g. imported conversations) explains itself and offers the source corpus.
+
+![provenance](docs/screenshots/07-provenance-sessions.png)
+![source corpus](docs/screenshots/08-source-corpus.png)
+
+### `/recall`
+
+Recall mode opens the map as a picker; "Insert into this chat" composes a fenced reference block — clearly labeled as reference data, with connected-node hints — into the composer (or queues it onto another session via "Add to a session").
+
+![recall mode](docs/screenshots/09-recall-mode.png)
+![recall menu](docs/screenshots/10-recall-menu.png)
+![recall inserted](docs/screenshots/11-recall-inserted-composer.png)
+
+### Multi-Profile Selector
+
+The bot selector in the upper-left merges several profiles' graphs into one map; each node keeps its source-profile badge.
+
+![multi-profile selector](docs/screenshots/12-multi-profile-selector.png)
+
+### Cross-Profile Insert
+
+Right-click a **memory** or **conclusion** node in a merged multi-profile map → "Insert into &lt;bot&gt;" copies its content into that bot's `MEMORY.md` with an `[Imported from profile: …]` provenance note. (Skills are refused — they aren't a single value.)
+
+![cross-profile insert](docs/screenshots/13-cross-profile-insert.png)
+
+---
 
 ## Features
 
@@ -54,6 +112,8 @@ In the app the plugin adds four things:
 
 It does not replace or change Hermes's built-in Journey view; the two coexist.
 
+---
+
 ## Install
 
 On Hermes v0.23.3 or later:
@@ -86,12 +146,14 @@ hermes plugins doctor journey-starmap
 To pin an exact release, add `--ref <40-character commit SHA>` to `hermes plugins
 install`.
 
-### Update and uninstall
+### Update and Uninstall
 
 ```bash
 hermes plugins update journey-starmap     # newest commit; the app refreshes its copy on Rescan
 hermes plugins remove journey-starmap     # removes both halves
 ```
+
+---
 
 ## Configure
 
@@ -146,7 +208,9 @@ hermes config set plugins.entries.journey-starmap.settings.extra_scopes '[{"obse
 
 Without Honcho, the map shows skills and the `MEMORY.md` / `USER.md` cards only.
 
-## How it works
+---
+
+## How It Works
 
 The package has two halves, installed together:
 
@@ -198,6 +262,8 @@ both deliberate:
   window-state API. Without the bridge the plugin falls back to the standard
   `visibilitychange` event.
 
+---
+
 ## Develop
 
 The desktop half is prebuilt, so the plugin has no runtime Node dependencies. The build
@@ -244,7 +310,9 @@ for). A separate `hermes dashboard` serves its own copy and needs its own restar
 `core-port/` keeps the original web-dashboard Star Journey sources for reference. It
 is not built or installed; see [`core-port/README.md`](core-port/README.md).
 
-## Known limits
+---
+
+## Known Limits
 
 - The page is **Star map (plugin)** at `/starmap-plugin`. The built-in Journey view
   and its `/journey` command belong to Hermes and stay as they are.
@@ -259,18 +327,21 @@ is not built or installed; see [`core-port/README.md`](core-port/README.md).
   releases up to v1.0.2 do not include them, and there the menu action reports that it
   is not available.
 
-## Screenshots
-
-Screenshots 02–13 in [`docs/screenshots/`](docs/screenshots/) were captured with demo
-data from the same feature. They show search, provenance, the source corpus, recall,
-the profile selector and cross-profile insert. In this plugin the page is titled
-**Star map (plugin)**.
+---
 
 ## History
 
-1.0.0 is the first release as a plugin. Releases 0.3.0 and 0.4.0 shipped the same
-feature as a source patch against one pinned Hermes commit. They remain available as
-the `v0.4.0` tag and are no longer developed. See [CHANGELOG.md](CHANGELOG.md).
+**1.0.2** — adds a close button (X) to the plugin page and fixes the positioning of search/filter/profile controls for standalone plugin pages (they were previously positioned for a Panel wrapper that the plugin page doesn't use).
+
+**1.0.1** — first stable plugin release.
+
+**1.0.0** — initial release as a plugin.
+
+Releases 0.3.0 and 0.4.0 shipped the same feature as a source patch against one pinned
+Hermes commit. They remain available as the `v0.4.0` tag and are no longer developed.
+See [CHANGELOG.md](CHANGELOG.md).
+
+---
 
 ## Credits
 

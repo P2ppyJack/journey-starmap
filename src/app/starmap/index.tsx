@@ -124,6 +124,7 @@ export function StarmapView({ onClose }: { onClose: () => void }) {
             graph={view.graph}
             imported={imported !== null}
             initialSearchFocus={recallMode}
+            onClose={closeAndReset}
             onAddToSession={async (node, sessionKey) => {
               // Stash the node's knowledge into an EXISTING session's composer as
               // a reviewed draft. Never auto-send; append to an in-progress draft.

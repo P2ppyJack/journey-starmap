@@ -5276,6 +5276,7 @@ function StarMap({
   imported = false,
   initialSearchFocus = false,
   onAddToSession,
+  onClose,
   onImport,
   onInsertIntoProfile,
   onOpenSession,
@@ -6014,11 +6015,21 @@ function StarMap({
         target: sessionsTarget
       }
     ),
+    onClose && /* @__PURE__ */ jsx10(
+      "button",
+      {
+        "aria-label": t.starmap.close,
+        className: "absolute right-2 top-2 z-20 cursor-pointer rounded-md border border-transparent p-1.5 text-muted-foreground backdrop-blur-md transition-colors [-webkit-app-region:no-drag] hover:border-(--ui-stroke-secondary) hover:text-foreground",
+        onClick: onClose,
+        type: "button",
+        children: /* @__PURE__ */ jsx10(X, { className: "size-4" })
+      }
+    ),
     /* @__PURE__ */ jsx10(
       "button",
       {
         "aria-label": t.starmap.filterTitle,
-        className: `absolute right-2 top-14 z-20 cursor-pointer rounded-md border p-1.5 backdrop-blur-md transition-colors [-webkit-app-region:no-drag] ${searchOpen && searchTab === "filter" ? "border-(--ui-stroke-secondary) bg-(--ui-control-active-background) text-foreground" : "border-transparent text-muted-foreground hover:border-(--ui-stroke-secondary) hover:text-foreground"}`,
+        className: `absolute right-2 top-12 z-20 cursor-pointer rounded-md border p-1.5 backdrop-blur-md transition-colors [-webkit-app-region:no-drag] ${searchOpen && searchTab === "filter" ? "border-(--ui-stroke-secondary) bg-(--ui-control-active-background) text-foreground" : "border-transparent text-muted-foreground hover:border-(--ui-stroke-secondary) hover:text-foreground"}`,
         onClick: () => {
           setSearchOpen((open) => !(open && searchTab === "filter"));
           setSearchTab("filter");
@@ -6031,7 +6042,7 @@ function StarMap({
       "button",
       {
         "aria-label": t.starmap.searchTitle,
-        className: `absolute right-2 top-[6.25rem] z-20 cursor-pointer rounded-md border p-1.5 backdrop-blur-md transition-colors [-webkit-app-region:no-drag] ${searchOpen && searchTab === "search" ? "border-(--ui-stroke-secondary) bg-(--ui-control-active-background) text-foreground" : "border-transparent text-muted-foreground hover:border-(--ui-stroke-secondary) hover:text-foreground"}`,
+        className: `absolute right-2 top-20 z-20 cursor-pointer rounded-md border p-1.5 backdrop-blur-md transition-colors [-webkit-app-region:no-drag] ${searchOpen && searchTab === "search" ? "border-(--ui-stroke-secondary) bg-(--ui-control-active-background) text-foreground" : "border-transparent text-muted-foreground hover:border-(--ui-stroke-secondary) hover:text-foreground"}`,
         onClick: () => {
           setSearchOpen((open) => !(open && searchTab === "search"));
           setSearchTab("search");
@@ -6080,7 +6091,7 @@ function StarMap({
       }
     ) }),
     /* @__PURE__ */ jsx10("div", { className: "pointer-events-auto absolute bottom-2 right-2 z-20 [-webkit-app-region:no-drag]", children: /* @__PURE__ */ jsx10(ShareControls, { imported, onImport: importCode, onResetMap, shareCode }) }),
-    /* @__PURE__ */ jsx10("div", { className: "pointer-events-auto absolute left-2 top-14 z-20 [-webkit-app-region:no-drag]", children: /* @__PURE__ */ jsx10(ProfileSelector, { activeProfile }) }),
+    /* @__PURE__ */ jsx10("div", { className: "pointer-events-auto absolute left-2 top-2 z-20 [-webkit-app-region:no-drag]", children: /* @__PURE__ */ jsx10(ProfileSelector, { activeProfile }) }),
     /* @__PURE__ */ jsxs8("div", { className: "pointer-events-none absolute bottom-2 left-2 flex flex-col gap-1 text-[0.62rem] text-muted-foreground", children: [
       /* @__PURE__ */ jsxs8("span", { className: "flex items-center gap-1.5", children: [
         /* @__PURE__ */ jsx10("span", { className: "inline-block size-2 rounded-full bg-[var(--theme-primary)]/80" }),
@@ -6184,6 +6195,7 @@ function StarmapView({ onClose }) {
         graph: view.graph,
         imported: imported !== null,
         initialSearchFocus: recallMode,
+        onClose: closeAndReset,
         onAddToSession: async (node, sessionKey) => {
           const text = await fetchRecallText(node);
           if (!text) {

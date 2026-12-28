@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.2
+
+Plugin page UI fixes.
+
+- **Close button (X) added** to the top-right corner of the star map page. The plugin page doesn't use Hermes's Panel wrapper (which provides a close button in the native view), so the plugin now renders its own.
+- **Button positioning fixed** for the search (🔍), filter (⚙️), and profile selector controls. They were previously positioned to stack below a Panel close button that doesn't exist in standalone plugin pages; now they're positioned at the top corners of the page where they're visible.
+- README updated with integrated screenshots and explanatory text for each feature.
+
 ## 1.0.1
 
 Hermes v1.0.x support.

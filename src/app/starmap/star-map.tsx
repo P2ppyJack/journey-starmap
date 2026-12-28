@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useThemeEpoch } from '@/hooks/use-theme-epoch'
 import { useI18n } from '@/i18n'
-import { Search, SlidersHorizontal } from '@/lib/icons'
+import { Search, SlidersHorizontal, X } from '@/lib/icons'
 import { createRendererLoopPauseController } from '@/lib/renderer-loop-pause'
 import { createDoubleTapDetector, isSmartZoomWheel } from '@/lib/trackpad-gestures'
 import { $activeProfile } from '@/store/profile'
@@ -114,6 +114,7 @@ export function StarMap({
   imported = false,
   initialSearchFocus = false,
   onAddToSession,
+  onClose,
   onImport,
   onInsertIntoProfile,
   onOpenSession,
@@ -126,6 +127,7 @@ export function StarMap({
   imported?: boolean
   /** Open with the search sidebar already focused (the /recall entry point). */
   initialSearchFocus?: boolean
+  onClose?: () => void
   onImport?: (graph: StarmapGraph) => void
   /** Cross-profile insert: copy a node's content into another profile's memory. */
   onInsertIntoProfile?: (
@@ -1201,12 +1203,23 @@ export function StarMap({
         target={sessionsTarget}
       />
 
-      {/* Filter + Search toggles — top-right, stacked under the panel close
-          button. Both open the SAME shared sidebar (Option 1); the icon just
-          chooses which section it opens focused on. */}
+      {/* Close button — top-right corner */}
+      {onClose && (
+        <button
+          aria-label={t.starmap.close}
+          className="absolute right-2 top-2 z-20 cursor-pointer rounded-md border border-transparent p-1.5 text-muted-foreground backdrop-blur-md transition-colors [-webkit-app-region:no-drag] hover:border-(--ui-stroke-secondary) hover:text-foreground"
+          onClick={onClose}
+          type="button"
+        >
+          <X className="size-4" />
+        </button>
+      )}
+
+      {/* Filter + Search toggles — top-right corner. Both open the SAME shared
+          sidebar (Option 1); the icon just chooses which section it opens focused on. */}
       <button
         aria-label={t.starmap.filterTitle}
-        className={`absolute right-2 top-14 z-20 cursor-pointer rounded-md border p-1.5 backdrop-blur-md transition-colors [-webkit-app-region:no-drag] ${
+        className={`absolute right-2 top-12 z-20 cursor-pointer rounded-md border p-1.5 backdrop-blur-md transition-colors [-webkit-app-region:no-drag] ${
           searchOpen && searchTab === 'filter'
             ? 'border-(--ui-stroke-secondary) bg-(--ui-control-active-background) text-foreground'
             : 'border-transparent text-muted-foreground hover:border-(--ui-stroke-secondary) hover:text-foreground'
@@ -1224,7 +1237,7 @@ export function StarMap({
 
       <button
         aria-label={t.starmap.searchTitle}
-        className={`absolute right-2 top-[6.25rem] z-20 cursor-pointer rounded-md border p-1.5 backdrop-blur-md transition-colors [-webkit-app-region:no-drag] ${
+        className={`absolute right-2 top-20 z-20 cursor-pointer rounded-md border p-1.5 backdrop-blur-md transition-colors [-webkit-app-region:no-drag] ${
           searchOpen && searchTab === 'search'
             ? 'border-(--ui-stroke-secondary) bg-(--ui-control-active-background) text-foreground'
             : 'border-transparent text-muted-foreground hover:border-(--ui-stroke-secondary) hover:text-foreground'
@@ -1292,7 +1305,7 @@ export function StarMap({
       </div>
 
       {/* Profile selector — top-left, for multi-bot memory consolidation. */}
-      <div className="pointer-events-auto absolute left-2 top-14 z-20 [-webkit-app-region:no-drag]">
+      <div className="pointer-events-auto absolute left-2 top-2 z-20 [-webkit-app-region:no-drag]">
         <ProfileSelector activeProfile={activeProfile} />
       </div>
 
